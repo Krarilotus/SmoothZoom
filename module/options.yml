@@ -11,7 +11,7 @@ options:
     name: smooth-zoom-max-zoom
     text: '{{max_zoom}}'
     tooltip: '{{max_zoom_tooltip}}'
-    display: Number
+    display: Slider
     contents:
       type: integer
       value: 300
@@ -22,7 +22,7 @@ options:
     name: smooth-zoom-min-zoom
     text: '{{min_zoom}}'
     tooltip: '{{min_zoom_tooltip}}'
-    display: Number
+    display: Slider
     contents:
       type: integer
       value: 50
@@ -40,7 +40,7 @@ options:
     name: smooth-zoom-zoom-step
     text: '{{zoom_step}}'
     tooltip: '{{zoom_step_tooltip}}'
-    display: Number
+    display: Slider
     contents:
       type: integer
       value: 10
@@ -51,7 +51,7 @@ options:
     name: smooth-zoom-smooth-time
     text: '{{smooth_time}}'
     tooltip: '{{smooth_time_tooltip}}'
-    display: Number
+    display: Slider
     contents:
       type: integer
       value: 120
