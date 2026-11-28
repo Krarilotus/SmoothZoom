@@ -465,7 +465,7 @@ T.ubpp = [[
   jmp UB_BACK
 ]]
 
--- The game's wheel handler. Over the map in a game (no dialog open), with Ctrl held (or always,
+-- The game's wheel handler. Over the map in a game (no dialog open), with Shift held (or always,
 -- in "wheel" mode) the wheel goes to the zoom and the game gets no wheel at all, so its
 -- "wheel jumps to the keeps" (ViewToKeeps) does not fire. Otherwise the game gets it as before.
 T.wheel = [[
@@ -480,7 +480,7 @@ T.wheel = [[
   jne wh_take
   push eax
   push ecx
-  push 0x11
+  push 0x10
   call dword [GETASYNC]
   test ax, 0x8000
   pop ecx

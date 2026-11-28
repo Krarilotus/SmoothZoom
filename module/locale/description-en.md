@@ -1,10 +1,10 @@
 # Smooth Zoom
 
-Version 1.0.1
+Version 1.0.2
 
-Zoom the map with Ctrl + mouse wheel. Hold Ctrl and scroll up over the map to zoom in smoothly,
+Zoom the map with Shift + mouse wheel. Hold Shift and scroll up over the map to zoom in smoothly,
 scroll down to zoom out, down to 50 %. The point under the mouse stays under the mouse while you
-zoom. Ctrl + wheel never jumps to the keeps; the wheel alone still does, like in the normal game
+zoom. Shift + wheel never jumps to the keeps; the wheel alone still does, like in the normal game
 (or set the zoom to the wheel alone, which then stops the keep jumping).
 
 - Works in games and in the map editor, with or without the menu bar.
@@ -15,7 +15,7 @@ zoom. Ctrl + wheel never jumps to the keeps; the wheel alone still does, like in
 - The minimap shows the smaller area you see.
 - A small label above the minimap shows the zoom level.
 
-Settings: the largest and smallest zoom, Ctrl + wheel or the wheel alone, how much each wheel
+Settings: the largest and smallest zoom, Shift + wheel or the wheel alone, how much each wheel
 notch zooms, how long the zoom glides, whether it
 zooms towards the mouse or the middle of the screen, smooth or sharp pixels, and when the zoom
 level label is shown.

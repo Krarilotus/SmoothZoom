@@ -17,7 +17,7 @@
 --   * Everything that turns the mouse into a map position gets the mouse divided by the zoom:
 --     the marker pixel that finds the unit or building under the mouse, the tile under the
 --     mouse, the wall cost bubble, the drag-select box and the click box.
---   * The wheel is counted in the game's own wheel handler: Ctrl + wheel over the map (or the
+--   * The wheel is counted in the game's own wheel handler: Shift + wheel over the map (or the
 --     wheel alone, if set) zooms, and the game then gets no wheel, so its "wheel jumps through
 --     the keeps" does not fire. Zoom steps run in lua only while the wheel moves, the zoom glides
 --     or the Z key was pressed; the rest is assembly (templates.lua).
@@ -69,7 +69,7 @@ local AOB = {
 local DEFAULTS = {
   max_zoom = 300,        -- percent
   min_zoom = 50,         -- percent; below 100 the game's zoomed-out view (Z) is used
-  wheel = "ctrl",        -- "ctrl": Ctrl + wheel zooms, "always": the wheel zooms
+  wheel = "shift",       -- "shift": Shift + wheel zooms, "always": the wheel zooms
   zoom_step = 10,        -- percent per wheel notch
   smooth_time = 120,     -- ms, 0 = jump
   anchor = "cursor",     -- "cursor" or "center"
@@ -401,7 +401,7 @@ local function readSettings(config)
   if smooth == nil then smooth = DEFAULTS.smooth_image end
   settings.smooth = (smooth == true or smooth == "true")
   local wheel = config.wheel
-  if wheel ~= "ctrl" and wheel ~= "always" then wheel = DEFAULTS.wheel end
+  if wheel ~= "shift" and wheel ~= "always" then wheel = DEFAULTS.wheel end
   settings.wheel = wheel
 end
 
@@ -606,7 +606,7 @@ function M:enable(config)
   w32(D + OFF.NEEDSTEP, 0)
   log(INFO, string.format("smooth-zoom: on, %d %% to %d %%, %d %% per notch, %s",
     math.floor(settings.minZoom * 100 + 0.5), math.floor(settings.maxZoom * 100 + 0.5),
-    math.floor((settings.stepFactor - 1) * 100 + 0.5), settings.wheel == "always" and "wheel" or "Ctrl + wheel"))
+    math.floor((settings.stepFactor - 1) * 100 + 0.5), settings.wheel == "always" and "wheel" or "Shift + wheel"))
 end
 
 function M:disable(config)

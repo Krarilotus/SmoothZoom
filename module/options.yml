@@ -35,9 +35,9 @@ options:
     tooltip: '{{wheel_tooltip}}'
     display: Choice
     contents:
-      value: ctrl
+      value: shift
       choices:
-      - { name: ctrl, text: '{{wheel_ctrl}}' }
+      - { name: shift, text: '{{wheel_shift}}' }
       - { name: always, text: '{{wheel_always}}' }
   - url: smooth-zoom.zoom_step
     name: smooth-zoom-zoom-step
