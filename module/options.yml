@@ -26,9 +26,16 @@ options:
     contents:
       type: integer
       value: 50
-      min: 50
+      min: 20
       max: 100
       step: 5
+  - url: smooth-zoom.whole_map
+    name: smooth-zoom-whole-map
+    text: '{{whole_map}}'
+    tooltip: '{{whole_map_tooltip}}'
+    display: Switch
+    contents:
+      value: true
   - url: smooth-zoom.wheel
     name: smooth-zoom-wheel
     text: '{{wheel}}'

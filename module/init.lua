@@ -64,11 +64,18 @@ local AOB = {
   time = "51 56 FF 15 ? ? ? ? 8B 35 ? ? ? ? 33 C9 3B F1",
   -- the game's one GetAsyncKeyState call: push 0x28 / call [import] / test ax, ax
   async = "6A 28 FF 15 ? ? ? ? 66 85 C0",
+  -- renderMap, the first table index: lea edx,[eax+esi-2] / mov ecx,ebx / mov [esp+0x40],edx /
+  -- call resetBatchedRender / mov eax,[ebx+edx*4+table]
+  rows = "8D 54 30 FE 8B CB 89 54 24 40 E8 ? ? ? ? 8B 84 93 E8 E5 04 00",
+  -- head of focusOnTile: the map turn (0, 6, 4, 2)
+  orient = "A1 ? ? ? ? 85 C0 53 55 56 57 8B E9 BF 08 00 00 00 74 22 83 F8 06 75 07 BF 18 3A 01 00 "
+    .. "EB 16 83 F8 04 75 07 BF 28 74 02 00",
 }
 
 local DEFAULTS = {
   max_zoom = 300,        -- percent
   min_zoom = 50,         -- percent; below 100 the game's zoomed-out view (Z) is used
+  whole_map = true,      -- zoom out until the whole map is in view (as far as it is safe)
   wheel = "shift",       -- "shift": Shift + wheel zooms, "always": the wheel zooms
   zoom_step = 10,        -- percent per wheel notch
   smooth_time = 120,     -- ms, 0 = jump
@@ -86,7 +93,7 @@ local OFF = {
   UCACHED = 0x9C, ULA = 0xA0, ULB = 0xA4, UDY = 0xA8, UWY = 0xAC, UWYC = 0xB0,
   LL = 0xB4, LT = 0xB8, LR = 0xBC, LB = 0xC0,
   LASTFLAG = 0xC4, WHEELMODE = 0xC8, INMAP = 0xCC,
-  LABELSTR = 0xD0,
+  LABELSTR = 0xD0, CLIPADD = 0xF0, CLEARDW = 0xF4,
 }
 local DATA_SIZE = 0x100
 local LINE = 4096                 -- dwords per buffer, more than the widest map area (4056)
@@ -183,6 +190,7 @@ local settings = {}
 -- It is the game's own zoom level (normal 1, zoomed out 0.5) times the magnification `mag`
 -- (>= 1) this module adds by enlarging a smaller picture. Below 1 the zoomed-out view is used.
 local mag = 1.0                -- magnification now
+local zoomingOut = false       -- whether the wheel may go below 100 % (set each step)
 local curS, target = 1.0, 1.0  -- scale now, scale the glide goes to
 local lastFlag = nil           -- the game's zoom level at the last step (to notice the Z key)
 local anchorX, anchorY = 0, 0
@@ -201,6 +209,7 @@ end
 
 local function zoomedOut() return u32(A.vp + VP_ZOOMED_OUT) ~= 0 end
 
+-- m > 1 enlarges a smaller picture, m < 1 (only in the zoomed-out view) shrinks a bigger one.
 local function setFactor(m)
   local r, mf = 0x10000, 0x10000
   if m > 1 then
@@ -208,9 +217,46 @@ local function setFactor(m)
     if r > 0xFFFF then r = 0xFFFF end
     if r < 1 then r = 1 end
     mf = math.floor(m * 65536 + 0.5)
+  elseif m < 1 then
+    r = math.ceil(65536 / m)
+    if r <= 0x10000 then r = 0x10001 end
+    if r > 0x40000 then r = 0x40000 end
+    mf = math.floor(m * 65536 + 0.5)
   end
   w32(D + OFF.RFIX, r)
   w32(D + OFF.MFIX, mf)
+  -- a bigger picture is drawn on a cleared surface (rows the game leaves out stay black)
+  local clear = 0
+  if m < 1 then
+    local _, h = mapArea()
+    local rows = math.floor(h / m) + 2 + 96
+    if rows > 2076 then rows = 2076 end
+    clear = math.floor(rows * 0x1FB0 / 4)
+  end
+  w32(D + OFF.CLEARDW, clear)
+end
+
+-- How far out the zoom may go. Out there the game draws the map bigger than the screen in its
+-- zoomed-out view and the module shrinks it. The game's screen-to-tile table has no spare
+-- entries around the 400 x 400 map, so a view wider than about 3080 map-surface pixels would
+-- show tiles of the next row at its edges, and more than 400 rows would read before the table.
+local WIDE_MAX = 3078
+local ROWS_MAX = 400
+local function lowest()
+  local w, h = mapArea()
+  if w <= 0 or h <= 0 then return 1 end
+  local rowsBase = s32(D + OFF.BASE + 4)
+  if not zoomedOut() then rowsBase = 2 * rowsBase end
+  local tall = h + 4 * (ROWS_MAX - rowsBase) - 8
+  if tall < h then tall = h end
+  local safe = 0.5 * math.max(w / WIDE_MAX, h / tall)
+  local want = settings.minZoom
+  if settings.wholeMap then
+    local n = s32(A.mapsize)
+    if n <= 0 or n > 400 then n = 400 end
+    want = math.min(w / (16 * n + 64), h / (8 * n + 64))
+  end
+  return math.min(1, math.max(safe, want, 0.2))
 end
 
 -- The label text ("150%") and its box width. The game's text width is only asked for once the
@@ -232,8 +278,9 @@ end
 
 -- The lowest and highest scale the wheel may go to now.
 local function range()
-  if settings.minZoom < 1 then
-    return math.min(settings.minZoom, curS), math.max(settings.maxZoom, curS)
+  local lo = lowest()
+  if lo < 1 then
+    return math.min(lo, curS), math.max(settings.maxZoom, curS)
   end
   -- no zooming out: magnification only, on top of whatever the Z key chose
   local base = zoomedOut() and 0.5 or 1
@@ -246,18 +293,26 @@ end
 -- the anchor point stays where it is: one screen pixel is 1 / scale map pixels, so the camera
 -- moves by anchor * (1 / old - 1 / new).
 local function apply(s)
-  local flag = u32(A.vp + VP_ZOOMED_OUT)
-  if settings.minZoom < 1 then flag = (s < 1 - 1e-9) and 1 or 0 end
+  local oldFlag = u32(A.vp + VP_ZOOMED_OUT)
+  local flag = oldFlag
+  if zoomingOut then flag = (s < 1 - 1e-9) and 1 or 0 end
   local base = (flag ~= 0) and 0.5 or 1
   local m = s / base
-  if m < 1 then m = 1 end
+  if m < 1 and flag == 0 then m = 1 end
   local vx, vy = s32(A.vp + VP_X), s32(A.vp + VP_Y)
   local old = curS
   setFactor(m)
   resetup(A.vp, flag)
+  -- The map point at the top-left of the screen is the camera + 150 / + 16 in the normal view
+  -- and the camera + 300 / + 32 in the zoomed-out view (its picture is drawn at half size from
+  -- the same 150-pixel margin), so switching views moves the camera by the difference.
+  local cornerX, cornerY = 0, 0
+  if flag ~= oldFlag then
+    if oldFlag ~= 0 then cornerX, cornerY = 150, 16 else cornerX, cornerY = -150, -16 end
+  end
   local k = 1 / old - 1 / (base * m)
-  local ex = anchorX * k + fracX
-  local ey = anchorY * k + fracY
+  local ex = anchorX * k + fracX + cornerX
+  local ey = anchorY * k + fracY + cornerY
   local ix, iy = math.floor(ex + 0.5), math.floor(ey + 0.5)
   fracX, fracY = ex - ix, ey - iy
   w32(A.vp + VP_X, vx + ix)
@@ -307,10 +362,11 @@ local function step()
   end
   curS = base * mag
 
+  zoomingOut = lowest() < 1
   if acc ~= 0 and canZoom() then
     local lo, hi = range()
     local t = target * (settings.stepFactor ^ (acc / 120))
-    local home = (settings.minZoom < 1) and 1 or base
+    local home = zoomingOut and 1 or base
     if math.abs(t - home) < 0.004 * home then t = home end
     if t < lo then t = lo end
     if t > hi then t = hi end
@@ -383,7 +439,7 @@ local function readSettings(config)
     return v
   end
   local maxZoom = num("max_zoom", 110, 400)
-  local minZoom = num("min_zoom", 50, 100)
+  local minZoom = num("min_zoom", 20, 100)
   local zoomStep = num("zoom_step", 2, 50)
   local smoothTime = num("smooth_time", 0, 1000)
   settings.maxZoom = maxZoom / 100
@@ -400,6 +456,9 @@ local function readSettings(config)
   local smooth = config.smooth_image
   if smooth == nil then smooth = DEFAULTS.smooth_image end
   settings.smooth = (smooth == true or smooth == "true")
+  local whole = config.whole_map
+  if whole == nil then whole = DEFAULTS.whole_map end
+  settings.wholeMap = (whole == true or whole == "true")
   local wheel = config.wheel
   if wheel ~= "shift" and wheel ~= "always" then wheel = DEFAULTS.wheel end
   settings.wheel = wheel
@@ -437,6 +496,7 @@ function M:enable(config)
   local text, box, res = scan("text"), scan("box"), scan("res")
   local modal, minimap, momp = scan("modal"), scan("minimap"), scan("momp")
   local ctw, time, async = scan("ctw"), scan("time"), scan("async")
+  local rows, orient = scan("rows"), scan("orient")
 
   A.vp = u32(frame + 26)
   A.hudflag = u32(frame + 9)
@@ -461,6 +521,8 @@ function M:enable(config)
   A.boxfn = callTarget(box + 33)
   A.timeget = u32(time + 4)
   A.getasync = u32(async + 4)
+  A.orient = u32(orient + 1)
+  A.mapsize = u32(mapsizeFn + 7)
   A.wheeloff = u32(wheel + 8)
 
   -- the pieces have to agree with each other
@@ -477,6 +539,11 @@ function M:enable(config)
   -- updateBuildingPreviewPosition starts 0xE7 before the hook with the stack this hook expects
   expect(ubpp + 10 - 0xE7, { 0x83, 0xEC, 0x28, 0x53, 0x55, 0x8B, 0x6C, 0x24, 0x38, 0x56, 0x8B, 0xF1 },
     "updateBuildingPreviewPosition")
+  local clipSite = hover - 5
+  local clipFn = callTarget(clipSite)
+  expect(clipFn, { 0x8B, 0x44, 0x24, 0x04, 0x8B, 0x54, 0x24, 0x08, 0x89, 0x41, 0x58, 0x89, 0x51, 0x5C, 0xC2, 0x08, 0x00 },
+    "setMapSurfaceHeightRange")
+  if u32(rows + 18) ~= 0x4E5E8 then fail("the screen-to-tile table moved") end
   local renderMap = callTarget(frame + 36)
   local rdeFn = callTarget(frame + 41)
   local ubppFn = callTarget(frame + 64)
@@ -522,6 +589,8 @@ function M:enable(config)
     D_LL = D + OFF.LL, D_LT = D + OFF.LT, D_LR = D + OFF.LR, D_LB = D + OFF.LB,
     D_LABELSTR = D + OFF.LABELSTR, D_LASTFLAG = D + OFF.LASTFLAG, D_WHEELMODE = D + OFF.WHEELMODE,
     D_INMAP = D + OFF.INMAP, GETASYNC = A.getasync, VPMOUSE = A.vp + VP_MOUSE_IN_MAP,
+    D_CLIPADD = D + OFF.CLIPADD, D_CLEARDW = D + OFF.CLEARDW, ORIENT = A.orient,
+    CLIPFN = clipFn, ROWSBACK = rows + 10,
     COLOFF = COLOFF, COLW = COLW, LINE0 = LINE0, LINE1 = LINE1,
     TIMEGET = A.timeget, MOUSEX = A.mousex, MOUSEY = A.mousey,
     RESX = A.resx, RESY = A.resy, HUDFLAG = A.hudflag, SURFPTR = A.surfptr,
@@ -548,6 +617,8 @@ function M:enable(config)
   local ubppStub = assemble(templates.ubpp, values, "ubpp")
   local wheelStub = assemble(templates.wheel, values, "wheel")
   local labelStub = assemble(templates.label, values, "label")
+  local clipStub = assemble(templates.clip, values, "clip")
+  local rowsStub = assemble(templates.rows, values, "rows")
   values.CALCBOX = assemble(templates.calcbox, values, "calcbox")
 
   local function boxStub(fn, relocated, size, src, dst, what)
@@ -599,6 +670,8 @@ function M:enable(config)
   writeJump(sel3, sel3Stub, 5)
   writeJump(hit, hitStub, 8)
   writeCall(momp + 10, labelStub)
+  writeCall(clipSite, clipStub)
+  writeJump(rows + 4, rowsStub, 6)
 
   mag, curS, target = 1.0, 1.0, 1.0
   updateLabel(false)

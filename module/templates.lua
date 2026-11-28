@@ -5,9 +5,11 @@
 local T = {}
 
 -- Replaces `call renderMap`. Runs before the map is drawn: takes the time, lets lua step the
--- zoom when the wheel moved, an animation runs or the Z key switched the game's zoom, latches "magnified this frame" and works out
--- where the mouse is on the (smaller) map picture. Then it goes on into renderMap, which
--- returns to the game's call site.
+-- zoom when the wheel moved, an animation runs or the Z key switched the game's zoom, latches
+-- "zoomed this frame" and works out where the mouse is on the map picture. Zoomed out past the
+-- game's zoomed-out view, the top of the map surface is cleared to black first: rows the game
+-- leaves out there (see T.rows) would otherwise keep old pictures. Then it goes on into
+-- renderMap, which returns to the game's call site.
 T.pre = [[
   pushad
   call dword [TIMEGET]
@@ -34,6 +36,18 @@ pre_nostep:
   imul dword [D_RFIX]
   shrd eax, edx, 16
   mov [D_SMY], eax
+  cmp dword [D_RFIX], 0x10000
+  jbe pre_noclear
+  mov ecx, [D_CLEARDW]
+  mov edi, [SURFPTR]
+  test edi, edi
+  jz pre_noclear
+  test ecx, ecx
+  jz pre_noclear
+  xor eax, eax
+  cld
+  rep stosd
+pre_noclear:
   popad
   jmp RENDERMAP
 ]]
@@ -84,7 +98,9 @@ us_full:
   cmp ebx, 2040
   jg us_done
   cmp dword [D_RFIX], 0x10000
-  jae us_done
+  je us_done
+  cmp dword [D_RFIX], 0x40000
+  ja us_done
   mov [D_UW], ebp
   mov [D_UH], ebx
   mov edi, [SURFPTR]
@@ -122,6 +138,8 @@ us_colloop:
   inc ecx
   cmp ecx, ebp
   jb us_colloop
+  cmp dword [D_RFIX], 0x10000
+  ja ds_start
   cmp dword [D_SMOOTH], 0
   je us_near
   mov dword [D_UCACHED], 0xFFFFFFFE
@@ -268,6 +286,112 @@ us_nloop:
   dec dword [D_UDY]
   jns us_nrow
   ret
+
+; ---- shrinking (zoom below the game's zoomed-out view): rows top-down, each source row a
+; result row needs lies at or below it, so it is read before anything overwrites it.
+ds_start:
+  cmp dword [D_SMOOTH], 0
+  je ds_near
+  mov dword [D_UCACHED], 0xFFFFFFFE
+  mov dword [D_ULA], LINE0
+  mov dword [D_ULB], LINE1
+  mov dword [D_UDY], 0
+ds_row:
+  mov eax, [D_UDY]
+  mul dword [D_RFIX]
+  mov ecx, eax
+  shr ecx, 16
+  shr eax, 11
+  and eax, 31
+  mov [D_UWY], eax
+  mov edx, 32
+  sub edx, eax
+  mov [D_UWYC], edx
+  cmp ecx, [D_UCACHED]
+  je ds_have
+  mov eax, [D_UCACHED]
+  inc eax
+  cmp ecx, eax
+  jne ds_both
+  mov eax, [D_ULA]
+  mov edx, [D_ULB]
+  mov [D_ULB], eax
+  mov [D_ULA], edx
+  mov [D_UCACHED], ecx
+  lea eax, [ecx+1]
+  mov edx, [D_ULB]
+  call us_hpass
+  jmp ds_have
+ds_both:
+  mov [D_UCACHED], ecx
+  mov eax, ecx
+  mov edx, [D_ULA]
+  call us_hpass
+  mov eax, [D_UCACHED]
+  inc eax
+  mov edx, [D_ULB]
+  call us_hpass
+ds_have:
+  mov edi, [D_UDY]
+  imul edi, edi, 0x1FB0
+  add edi, [D_UBASE]
+  mov esi, [D_ULA]
+  mov ebx, [D_ULB]
+  xor ecx, ecx
+ds_vloop:
+  mov eax, [esi+ecx*4]
+  mov edx, eax
+  and edx, [D_UA31]
+  and eax, [D_UMASK]
+  imul eax, [D_UWYC]
+  mov ebp, [ebx+ecx*4]
+  and ebp, [D_UMASK]
+  imul ebp, [D_UWY]
+  add eax, ebp
+  add eax, [D_UROUND]
+  shr eax, 5
+  and eax, [D_UMASK]
+  mov ebp, eax
+  shr ebp, 16
+  or eax, ebp
+  shr edx, 16
+  or eax, edx
+  mov [edi+ecx*2], ax
+  inc ecx
+  cmp ecx, [D_UW]
+  jb ds_vloop
+  mov eax, [D_UDY]
+  inc eax
+  mov [D_UDY], eax
+  cmp eax, [D_UH]
+  jb ds_row
+  ret
+
+ds_near:
+  mov dword [D_UDY], 0
+ds_nrow:
+  mov eax, [D_UDY]
+  mul dword [D_RFIX]
+  shr eax, 16
+  imul esi, eax, 0x1FB0
+  add esi, [D_UBASE]
+  mov edi, [D_UDY]
+  imul edi, edi, 0x1FB0
+  add edi, [D_UBASE]
+  xor ecx, ecx
+ds_nloop:
+  mov ebx, [COLOFF+ecx*4]
+  mov ax, [esi+ebx]
+  mov [edi+ecx*2], ax
+  inc ecx
+  cmp ecx, [D_UW]
+  jb ds_nloop
+  mov eax, [D_UDY]
+  inc eax
+  mov [D_UDY], eax
+  cmp eax, [D_UH]
+  jb ds_nrow
+  ret
 ]]
 
 -- Wraps setupViewport(x, y, width, height), the per-resolution table of how many tiles and
@@ -325,8 +449,9 @@ T.setup = [[
   mov [D_BASE+28], eax
   mov eax, [SC34]
   mov [D_BASE+32], eax
+  mov dword [D_CLIPADD], 0
   cmp dword [D_RFIX], 0x10000
-  jae sw_out
+  je sw_out
   mov esi, 1
   cmp dword [ecx+0x90], 0
   je sw_f1
@@ -334,34 +459,32 @@ T.setup = [[
 sw_f1:
   mov eax, [esp+0x1C]
   mov ebp, eax
-  imul eax, [D_RFIX]
-  shr eax, 16
+  mul dword [D_RFIX]
+  shrd eax, edx, 16
   add eax, 2
   sub ebp, eax
-  jge sw_w1
-  xor ebp, ebp
-sw_w1:
   mov eax, [esp+0x20]
   mov edi, eax
-  imul eax, [D_RFIX]
-  shr eax, 16
+  mul dword [D_RFIX]
+  shrd eax, edx, 16
   add eax, 2
   sub edi, eax
-  jge sw_h1
-  xor edi, edi
-sw_h1:
   mov eax, ebp
-  shr eax, 5
+  sar eax, 5
   imul eax, esi
   mov edx, [D_BASE]
   sub edx, eax
   cmp edx, 4
-  jge sw_88
+  jge sw_88a
   mov edx, 4
+sw_88a:
+  cmp edx, 220
+  jle sw_88
+  mov edx, 220
 sw_88:
   mov [ecx+0x88], edx
   mov eax, edi
-  shr eax, 3
+  sar eax, 3
   imul eax, esi
   mov edx, [D_BASE+4]
   sub edx, eax
@@ -369,21 +492,25 @@ sw_88:
   jge sw_8c
   mov edx, 4
 sw_8c:
+  cmp edx, 400
+  jle sw_8c2
+  mov edx, 400
+sw_8c2:
   mov [ecx+0x8C], edx
   lea eax, [ebp+32]
-  shr eax, 6
+  sar eax, 6
   imul eax, esi
   mov edx, [D_BASE+8]
   sub edx, eax
   mov [ecx+0xAC], edx
   lea eax, [edi+8]
-  shr eax, 4
+  sar eax, 4
   imul eax, esi
   mov edx, [D_BASE+12]
   sub edx, eax
   mov [ecx+0xB0], edx
   lea eax, [ebp+edi*2+32]
-  shr eax, 6
+  sar eax, 6
   imul eax, esi
   mov edx, [D_BASE+16]
   sub edx, eax
@@ -396,6 +523,14 @@ sw_8c:
   imul eax, esi
   add eax, [D_BASE+20]
   mov [ecx+0xA8], eax
+  test edi, edi
+  jns sw_noclip
+  mov eax, edi
+  neg eax
+  imul eax, esi
+  add eax, 32
+  mov [D_CLIPADD], eax
+sw_noclip:
   mov eax, [D_BASE+24]
   imul eax, [D_RFIX]
   add eax, 0x8000
@@ -634,6 +769,68 @@ lb_b:
   popad
 lb_ret:
   ret
+]]
+
+
+-- Replaces renderMap's `call setMapSurfaceHeightRange(top, bottom)`: while the map is drawn
+-- taller than the screen (zoomed out past the zoomed-out view), the bottom goes down with it.
+T.clip = [[
+  push eax
+  mov eax, [D_CLIPADD]
+  add [esp+0xC], eax
+  pop eax
+  jmp CLIPFN
+]]
+
+-- In renderMap where the first table index is stored (`mov ecx, ebx / mov [esp+0x40], edx`):
+-- zoomed out past the zoomed-out view, stop the rows before the screen-to-tile table of this
+-- map turn runs out (every row moves 200 or 201 entries on, a row reads up to tiles-per-row
+-- entries past it). Reading past it is what crashes the game when it draws too many rows.
+T.rows = [[
+  mov ecx, ebx
+  mov [esp+0x40], edx
+  cmp dword [D_RFIX], 0x10000
+  jbe rw_back
+  push eax
+  push ecx
+  push edx
+  mov eax, [ORIENT]
+  mov ecx, 8
+  cmp eax, 6
+  jne rw_n6
+  mov ecx, 0x13A18
+  jmp rw_got
+rw_n6:
+  cmp eax, 4
+  jne rw_n4
+  mov ecx, 0x27428
+  jmp rw_got
+rw_n4:
+  cmp eax, 2
+  jne rw_got
+  mov ecx, 0x3AE38
+rw_got:
+  add ecx, 80400 - 420
+  sub ecx, edx
+  sub ecx, [ebx+0x88]
+  sub ecx, 16
+  mov eax, ecx
+  cdq
+  mov ecx, 201
+  idiv ecx
+  test eax, eax
+  jge rw_pos
+  xor eax, eax
+rw_pos:
+  cmp [esp+0x68], eax
+  jle rw_done
+  mov [esp+0x68], eax
+rw_done:
+  pop edx
+  pop ecx
+  pop eax
+rw_back:
+  jmp ROWSBACK
 ]]
 
 return T
