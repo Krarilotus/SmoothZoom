@@ -1,7 +1,7 @@
 # Smooth Zoom
 
-A UCP3 module for Stronghold Crusader and Stronghold Crusader Extreme: zoom into the map smoothly
-with the mouse wheel, from 100 % up to 400 %, towards the mouse. See
+A UCP3 module for Stronghold Crusader and Stronghold Crusader Extreme: zoom the map smoothly with
+Shift + mouse wheel, towards the mouse - in up to 400 %, out until the whole map is in view. See
 [module/locale/description-en.md](module/locale/description-en.md).
 
 ## Install
@@ -30,4 +30,9 @@ the zip onto the window), press **F5** and enable **Smooth Zoom**.
 - Mouse-to-map conversions get the mouse divided by the zoom: the hover marker pixel, the tile
   under the mouse (`updateBuildingPreviewPosition`), the wall cost bubble, the drag box and the
   click box. Screen texts (`renderDisplayElements`) are drawn after the enlarging.
-- The wheel is counted in the game's own wheel handler; lua runs only while the zoom changes.
+- The wheel is counted in the game's own wheel handler; Shift + wheel (or the wheel alone, if set)
+  goes to the zoom and the game gets no wheel, so its "wheel jumps to the keeps" does not fire.
+  Lua runs only while the zoom changes.
+- Below 100 % the game's zoomed-out view (Z) is used; past 50 % it draws a bigger area that is
+  shrunk in place. That area is limited by the game's screen-to-tile table (no spare entries
+  around the 400 x 400 map), and the row loop is stopped before it runs off the table.
