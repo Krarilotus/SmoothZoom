@@ -2,7 +2,7 @@ meta:
   version: 1.0.0
 options:
 - display: GroupBox
-  category: [Smooth Zoom]
+  category: ['{{qol}}', '{{cat_display_camera}}']
   header: '{{zoom_group}}'
   text: '{{zoom_group_descr}}'
   hasHeader: true

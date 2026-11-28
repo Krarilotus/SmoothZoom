@@ -21,3 +21,5 @@ label_tooltip: "Mini haritanın hemen üstünde yakınlaştırma düzeyini (örn
 label_while_zoomed: "Yakınlaştırılmışken"
 label_always: "Her zaman"
 label_never: "Hiçbir zaman"
+cat_display_camera: Görüntü ve kamera
+qol: Kullanım kolaylığı

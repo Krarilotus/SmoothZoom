@@ -21,3 +21,5 @@ label_tooltip: "Ein kleines Schild mit der Zoomstufe (z. B. 150%), direkt über 
 label_while_zoomed: "Solange gezoomt"
 label_always: "Immer"
 label_never: "Nie"
+cat_display_camera: Anzeige und Kamera
+qol: Komfort
