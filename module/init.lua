@@ -489,15 +489,22 @@ local function registerZoom()
   local labels = require("action_labels")
   for _, action in ipairs(ZOOM_ACTIONS) do
     local delta = action.delta
-    local ok, result = pcall(hotkeys.registerAction, hotkeys, {
+    local spec = {
       id = "ext.smooth-zoom." .. action.id, label = labels[action.id], category = labels.category,
-      context = { kind = action.kind }, default = { wheel = action.wheel, mods = 0 },
+      context = { kind = action.kind, view = action.kind == "world" or nil },
+      default = { wheel = action.wheel, mods = 0 },
       callback = function()
         if not zoomLive then return false end
         w32(D + OFF.WHEEL, s32(D + OFF.WHEEL) + delta)
         return true
       end,
-    })
+    }
+    local ok, result = pcall(hotkeys.registerAction, hotkeys, spec)
+    -- Older Custom Hotkeys rejects the view field before registering the action.
+    if spec.context.view and not ok and tostring(result):match("action%.context%-field$") then
+      spec.context.view = nil
+      ok, result = pcall(hotkeys.registerAction, hotkeys, spec)
+    end
     if not ok or result ~= true then
       fail("Custom Hotkeys declined the zoom actions: " .. tostring(result))
     end
