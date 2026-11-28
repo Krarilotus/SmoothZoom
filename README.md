@@ -38,3 +38,12 @@ the zip onto the window), press **F5** and enable **Smooth Zoom**.
 - Below 100 % the game's zoomed-out view (Z) is used; past 50 % it draws a bigger area that is
   shrunk in place. That area is limited by the game's screen-to-tile table (no spare entries
   around the 400 x 400 map), and the row loop is stopped before it runs off the table.
+
+## For other modules
+
+- `modules["smooth-zoom"]:gameView()` returns the bindings it resolved: `vp`, `surface`,
+  `colormode`, `renderMap(vp)`, `mapsize(vp)` and `mapArea()`. It returns nil while the module is
+  off.
+- `modules["smooth-zoom"]:withGameView(zoomedOut, fn)` runs `fn` in the game's own view without
+  magnification, then restores the zoom, the view and the camera. It returns `fn`'s result and
+  raises `fn`'s error again after restoring.

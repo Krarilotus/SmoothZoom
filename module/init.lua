@@ -195,7 +195,7 @@ local fracX, fracY = 0.0, 0.0
 local lastNow = nil
 local animating = false
 local hideAt = 0
-local resetup, mapsize, textWidth
+local resetup, mapsize, textWidth, drawMap
 local zoomLive = false         -- the zoom actions act once every patch is in
 
 local function mapArea()
@@ -657,6 +657,7 @@ local function install(config)
   resetup = core.exposeCode(resetupFn, 2, 1)
   mapsize = core.exposeCode(mapsizeFn, 1, 1)
   textWidth = core.exposeCode(ctw, 3, 1)
+  drawMap = core.exposeCode(renderMap, 1, 1)
 
   core.detourCode(function(registers)
     safeStep()
@@ -710,6 +711,40 @@ function M:enable(config)
 end
 
 function M:disable(config)
+end
+
+---------------------------------------------------------------------------------------
+-- for other modules
+---------------------------------------------------------------------------------------
+
+-- The game's view and map drawing: `vp` (ViewportRenderState), `surface` (address of the map
+-- surface pointer), `colormode` (address of 0x565 or 0x555), `renderMap(vp)` (the game's own,
+-- without this module's frame hooks), `mapsize(vp)` (setViewportBasedOnMapSize: clamps the
+-- camera and sets the surface offset +0x80/+0x84) and `mapArea()` (width, height). nil while
+-- Smooth Zoom is off.
+function M:gameView()
+  if not zoomLive then return nil end
+  return { vp = A.vp, surface = A.surfptr, colormode = A.colormode,
+    renderMap = drawMap, mapsize = mapsize, mapArea = mapArea }
+end
+
+-- Runs fn() in the game's own view without magnification, zoomed out (the Z key's view) or
+-- not, then puts back the zoom, the view and the camera. Returns fn's result; an error in fn
+-- is raised again after that.
+function M:withGameView(zoomed, fn)
+  if not zoomLive then error("Smooth Zoom is off", 0) end
+  local flag = u32(A.vp + VP_ZOOMED_OUT)
+  local x, y = s32(A.vp + VP_X), s32(A.vp + VP_Y)
+  setFactor(1)
+  resetup(A.vp, zoomed and 1 or 0)
+  local ok, result = pcall(fn)
+  setFactor(mag)
+  resetup(A.vp, flag)
+  w32(A.vp + VP_X, x)
+  w32(A.vp + VP_Y, y)
+  mapsize(A.vp)
+  if not ok then error(result, 0) end
+  return result
 end
 
 return M
