@@ -1,0 +1,549 @@
+-- Smooth Zoom
+--
+-- Scroll the mouse wheel over the map to zoom in smoothly (100 % up to the set maximum) and
+-- back out. How it works, following ViewportRenderState::resetupViewport in OpenSHC:
+--
+--   * setupViewport(x, y, width, height) fills the view's per-resolution table: tiles per row
+--     (+0x88), rows (+0x8C), the middle (+0xAC/+0xB0), the centre tile offsets (+0xA4/+0xA8)
+--     and the scroll speeds. A wrapper keeps the game's values and, while zoomed, shrinks them
+--     to width / zoom x height / zoom, so the game draws a smaller piece of the map (less
+--     work, and the camera may go as far as the smaller view allows). resetupViewport keeps
+--     the middle where it was; the module then moves the camera so the point under the mouse
+--     stays under the mouse.
+--   * After the map and everything other modules draw on it, that smaller picture is
+--     enlarged in place on the map surface to the whole map area (bilinear, or sharp pixels),
+--     before the screen texts, the menu and the frame copy. The game's own copy to the screen
+--     is unchanged, so this works with any graphics setting.
+--   * Everything that turns the mouse into a map position gets the mouse divided by the zoom:
+--     the marker pixel that finds the unit or building under the mouse, the tile under the
+--     mouse, the wall cost bubble, the drag-select box and the click box.
+--   * The wheel is counted in the game's own wheel handler. Zoom steps run in lua only while
+--     the wheel moves or the zoom glides; the rest is assembly (templates.lua).
+--   * The Z key (the game's zoom out) still works and the zoom works on top of it.
+
+local templates = require("templates")
+
+local M = {}
+
+local AOB = {
+  -- isInGameScreen block: cmp [view],0x10 / mov [hud],2 / ... / mov ecx,viewport /
+  -- mov [..],ebp / call renderMap / call renderDisplayElements / (two moves other modules
+  -- detour) / push eax / push ecx / mov ecx,viewport / call updateBuildingPreviewPosition
+  frame = "83 3D ? ? ? ? 10 C7 05 ? ? ? ? 02 00 00 00 75 06 89 2D ? ? ? ? B9 ? ? ? ? 89 2D ? ? ? ? "
+    .. "E8 ? ? ? ? E8 ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? 50 51 B9 ? ? ? ? E8",
+  -- renderMap: the marker pixel under the mouse (surface, camera x + mouse x, camera y + mouse y)
+  hover = "8B 0D ? ? ? ? 8B 93 80 00 00 00 89 4B 74 03 15 ? ? ? ? 8B 8B 84 00 00 00 03 D2 01 53 74 "
+    .. "03 0D ? ? ? ?",
+  -- renderMap's tail: the wall cost bubble at the mouse, zoomed in and zoomed out
+  walltip = "39 AB 90 00 00 00 75 1E 8B BB 80 00 00 00 03 3D ? ? ? ? 8B B3 84 00 00 00 03 35 ? ? ? ? "
+    .. "8B C7 8B CE EB 2A 8B 2D ? ? ? ? 8B B3 84 00 00 00 8B BB 80 00 00 00 8B 15 ? ? ? ?",
+  -- updateBuildingPreviewPosition: end of the "mouse over a menu part" loop
+  ubpp = "83 C2 10 83 F8 FF 8B CA 75 A9 33 C9 39 0E 0F 85 ? ? ? ? 83 3D",
+  setup = "8B 44 24 04 8B 54 24 0C 53 89 81 ? ? ? ? 89 81 ? ? ? ? 8B 44 24 14",
+  scroll = "C7 05 ? ? ? ? 14 00 00 00 89 35 ? ? ? ? A3 ? ? ? ?",
+  resetup = "8B 81 B0 00 00 00 8B 51 7C 56 8B B1 AC 00 00 00 57 8D 3C C2",
+  mapsize = "B8 90 01 00 00 2B 05 ? ? ? ? 3D 90 01 00 00 75 02 33 C0 53 99 2B C2 55 8B A9 90 00 00 00",
+  wheel = "66 8B 44 24 04 66 89 81 F8 01 00 00 C2 04 00",
+  sel1 = "83 EC 3C 53 33 DB 55 89 99 ? ? ? ? A1",
+  sel2 = "83 EC 14 A1 ? ? ? ? 8B 15 ? ? ? ? 3B C2 89 4C 24 10",
+  sel3 = "A1 ? ? ? ? 8B 15 ? ? ? ? 83 EC 10 3B C2",
+  hit = "83 EC 14 A1 ? ? ? ? 8B 15 ? ? ? ? 3B C2 53 55 56 8B E9",
+  text = "8D 71 04 56 8D 78 1C 57 6A 7B 6A 2E B9 ? ? ? ? 89 2D ? ? ? ? E8 ? ? ? ? 55 55 6A 12 55 68 "
+    .. "? ? ? ? 55 83 C6 03 56 83 C7 20 57 68 ? ? ? ? B9 ? ? ? ? C7 05 ? ? ? ? 01 00 00 00 E8",
+  box = "6A 1A 68 CC 02 00 00 68 D8 0F 00 00 68 CC 02 00 00 55 B9 ? ? ? ? C7 05 ? ? ? ? 01 00 00 00 E8",
+  res = "83 EC 20 A1 ? ? ? ? 8B 15 ? ? ? ? 89 04 24 03 C2 56 8B F1 8B 0D ? ? ? ? 89 44 24 0C A1 ? ? ? ?",
+  modal = "8B F1 8B 4E 34 8B 5E 30 03 C9 B8 56 55 55 55 F7 E9 57 8B FA C1 EF 1F 33 ED 03 FA 39 2D ? ? ? ?",
+  minimap = "8D 54 24 40 52 8D 44 24 40 89 4C 24 40 89 4C 24 44 50 B9 ? ? ? ? E8",
+  momp = "E8 ? ? ? ? B9 ? ? ? ? E8 ? ? ? ? B9 ? ? ? ? E8 ? ? ? ? 53 B9 ? ? ? ? E8 ? ? ? ? B9 ? ? ? ? "
+    .. "E8 ? ? ? ? 39 1D",
+  ctw = "56 8B 74 24 08 85 F6 75 06 33 C0 5E C2 08 00 8B C6 57 8D 78 01 8A 10 83 C0 01 84 D2 75 F7 "
+    .. "2B C7 50 8B 44 24 14 8D 44 C0 12 56 8D 0C 81 E8",
+  time = "51 56 FF 15 ? ? ? ? 8B 35 ? ? ? ? 33 C9 3B F1",
+}
+
+local DEFAULTS = {
+  max_zoom = 300,        -- percent
+  zoom_step = 10,        -- percent per wheel notch
+  smooth_time = 120,     -- ms, 0 = jump
+  anchor = "cursor",     -- "cursor" or "center"
+  smooth_image = true,
+  label = "while_zoomed" -- "while_zoomed", "always", "never"
+}
+
+-- The shared data block (offsets).
+local OFF = {
+  RFIX = 0x00, MFIX = 0x04, ACTIVE = 0x08, WHEEL = 0x0C, NEEDSTEP = 0x10, SMX = 0x14, SMY = 0x18,
+  NOW = 0x1C, MAPFRAME = 0x20, LABELON = 0x24, SMOOTH = 0x28, LABELW = 0x2C,
+  WB = 0x30, HB = 0x40, BASE = 0x50,
+  UW = 0x80, UH = 0x84, UBASE = 0x88, UMASK = 0x8C, UROUND = 0x90, UALPHA = 0x94, UA31 = 0x98,
+  UCACHED = 0x9C, ULA = 0xA0, ULB = 0xA4, UDY = 0xA8, UWY = 0xAC, UWYC = 0xB0,
+  LL = 0xB4, LT = 0xB8, LR = 0xBC, LB = 0xC0,
+  LABELSTR = 0xD0,
+}
+local DATA_SIZE = 0x100
+local LINE = 4096                 -- dwords per buffer, more than the widest map area (4056)
+local FONT = 0x12                 -- the font of the game's wall cost bubble
+
+-- the view (ViewportRenderState) fields used from lua
+local VP_MOUSE_IN_MAP, VP_X, VP_Y, VP_ZOOMED_OUT = 0x00, 0x78, 0x7C, 0x90
+
+---------------------------------------------------------------------------------------
+-- helpers
+---------------------------------------------------------------------------------------
+
+local function fail(msg)
+  error("smooth-zoom: " .. msg)
+end
+
+local function scan(name)
+  local ok, address = pcall(core.scanForAOB, AOB[name])
+  if not ok or address == nil or address == 0 then fail("could not find " .. name) end
+  return address
+end
+
+local function u32(address) return core.readInteger(address) & 0xFFFFFFFF end
+
+local function s32(address)
+  local v = core.readInteger(address) & 0xFFFFFFFF
+  if v >= 0x80000000 then v = v - 0x100000000 end
+  return v
+end
+
+local function w32(address, value) core.writeInteger(address, math.floor(value) & 0xFFFFFFFF) end
+
+local function byteAt(address) return core.readByte(address) & 0xFF end
+
+local function callTarget(site)
+  if byteAt(site) ~= 0xE8 then fail(string.format("no call at 0x%X", site)) end
+  return (site + 5 + s32(site + 1)) & 0xFFFFFFFF
+end
+
+local function rel(from, to) return (to - (from + 5)) & 0xFFFFFFFF end
+
+local function le(v)
+  v = v & 0xFFFFFFFF
+  return v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF, (v >> 24) & 0xFF
+end
+
+local function writeCall(site, target)
+  local a, b, c, d = le(rel(site, target))
+  core.writeCode(site, { 0xE8, a, b, c, d })
+end
+
+local function writeJump(site, target, size)
+  local a, b, c, d = le(rel(site, target))
+  local code = { 0xE9, a, b, c, d }
+  for _ = 6, size do code[#code + 1] = 0x90 end
+  core.writeCode(site, code)
+end
+
+local function writeOperand(address, value)
+  local a, b, c, d = le(value)
+  core.writeCode(address, { a, b, c, d })
+end
+
+local function expect(address, bytes, what)
+  for i, b in ipairs(bytes) do
+    if byteAt(address + i - 1) ~= b then fail("unexpected code at " .. what) end
+  end
+end
+
+-- core.allocateAssembly writes every value as a constant line in front of the script; only the
+-- values a script uses go in (UCP's fasm has 64 KB), and none may be negative.
+local function assemble(script, values, what)
+  local used = {}
+  for name, value in pairs(values) do
+    if script:find("%f[%w_]" .. name .. "%f[^%w_]") then
+      if type(value) ~= "number" or value < 0 or value > 0xFFFFFFFF or value ~= math.floor(value) then
+        fail(string.format("%s: value %s = %s cannot go into the assembly", what, name, tostring(value)))
+      end
+      used[name] = value
+    end
+  end
+  return core.allocateAssembly(script, used)
+end
+
+---------------------------------------------------------------------------------------
+-- state
+---------------------------------------------------------------------------------------
+
+local A = {}            -- addresses
+local D                 -- data block
+local settings = {}
+local cur, target = 1.0, 1.0
+local anchorX, anchorY = 0, 0
+local fracX, fracY = 0.0, 0.0
+local lastNow = nil
+local animating = false
+local hideAt = 0
+local resetup, mapsize, textWidth
+
+local function mapArea()
+  local w = s32(A.resx)
+  local h = s32(A.resy)
+  if s32(A.hudflag) ~= 2 then h = h - 128 end
+  return w, h
+end
+
+local function setFactor(m)
+  local r, mf = 0x10000, 0x10000
+  if m > 1 then
+    r = math.floor(65536 / m)
+    if r > 0xFFFF then r = 0xFFFF end
+    if r < 1 then r = 1 end
+    mf = math.floor(m * 65536 + 0.5)
+  end
+  w32(D + OFF.RFIX, r)
+  w32(D + OFF.MFIX, mf)
+end
+
+-- The label text ("150%") and its box width. The game's text width is only asked for once the
+-- game runs (its fonts are not loaded while modules are enabled).
+local function updateLabel(measure)
+  local percent = math.floor(cur * 100 + 0.5)
+  local text = tostring(percent) .. "%"
+  local bytes = {}
+  for i = 1, #text do bytes[#bytes + 1] = text:byte(i) end
+  bytes[#bytes + 1] = 0
+  core.writeBytes(D + OFF.LABELSTR, bytes)
+  local width = 8 * #text
+  if measure then
+    local ok, w = pcall(textWidth, A.textmgr, D + OFF.LABELSTR, FONT)
+    if ok and type(w) == "number" and w > 0 and w < 200 then width = w end
+  end
+  w32(D + OFF.LABELW, width + 12)
+end
+
+-- Change the zoom to m: new table values (through the game's resetupViewport, which keeps the
+-- middle), then the camera moved so the anchor point stays where it is on the screen.
+local function apply(m)
+  local old = cur
+  local zoomFlag = u32(A.vp + VP_ZOOMED_OUT)
+  local f = (zoomFlag ~= 0) and 2 or 1
+  local vx, vy = s32(A.vp + VP_X), s32(A.vp + VP_Y)
+  setFactor(m)
+  resetup(A.vp, zoomFlag)
+  local k = f * (1 / old - 1 / m)
+  local ex = anchorX * k + fracX
+  local ey = anchorY * k + fracY
+  local ix, iy = math.floor(ex + 0.5), math.floor(ey + 0.5)
+  fracX, fracY = ex - ix, ey - iy
+  w32(A.vp + VP_X, vx + ix)
+  w32(A.vp + VP_Y, vy + iy)
+  mapsize(A.vp)
+  cur = m
+  updateLabel(true)
+end
+
+local function canZoom()
+  return u32(A.vp + VP_MOUSE_IN_MAP) ~= 0 and u32(A.modal) == 0
+end
+
+local function takeAnchor()
+  local w, h = mapArea()
+  if settings.anchor == "cursor" and u32(A.vp + VP_MOUSE_IN_MAP) ~= 0 then
+    anchorX = s32(A.mousex) - s32(A.vp + A.rectl)
+    anchorY = s32(A.mousey) - s32(A.vp + A.rectt)
+  else
+    anchorX, anchorY = w / 2, h / 2
+  end
+  fracX, fracY = 0.0, 0.0
+end
+
+local function step()
+  local now = u32(D + OFF.NOW)
+  local acc = s32(D + OFF.WHEEL)
+  if acc ~= 0 then w32(D + OFF.WHEEL, 0) end
+  local dt = 16
+  if animating and lastNow ~= nil then
+    dt = now - lastNow
+    if dt < 0 or dt > 200 then dt = 16 end
+  end
+  lastNow = now
+
+  if acc ~= 0 and canZoom() then
+    local t = target * (settings.stepFactor ^ (acc / 120))
+    if t < 1.004 then t = 1 end
+    if t > settings.maxZoom then t = settings.maxZoom end
+    if t ~= target then
+      target = t
+      takeAnchor()
+    end
+  end
+
+  if cur ~= target then
+    local m = target
+    if settings.tau > 0 then
+      m = target + (cur - target) * math.exp(-dt / settings.tau)
+      if math.abs(m - target) < 0.002 * target then m = target end
+    end
+    apply(m)
+    if m == 1 then hideAt = now + 1500 end
+  end
+  animating = (cur ~= target)
+
+  local labelOn = 0
+  local waiting = false
+  if settings.label == "always" then
+    labelOn = 1
+  elseif settings.label == "while_zoomed" then
+    if cur ~= 1 or animating then
+      labelOn = 1
+    elseif now < hideAt then
+      labelOn = 1
+      waiting = true
+    end
+  end
+  w32(D + OFF.LABELON, labelOn)
+  w32(D + OFF.NEEDSTEP, (animating or waiting) and 1 or 0)
+end
+
+-- If a step fails, go back to 100 % and stop stepping, so the game keeps running as normal.
+local function safeStep()
+  local ok, err = pcall(step)
+  if not ok then
+    log(ERROR, "smooth-zoom: " .. tostring(err))
+    w32(D + OFF.NEEDSTEP, 0)
+    w32(D + OFF.WHEEL, 0)
+    cur, target, animating = 1.0, 1.0, false
+    setFactor(1)
+    pcall(resetup, A.vp, u32(A.vp + VP_ZOOMED_OUT))
+    pcall(updateLabel, true)
+  end
+end
+
+---------------------------------------------------------------------------------------
+-- enable
+---------------------------------------------------------------------------------------
+
+local function readSettings(config)
+  config = config or {}
+  local function num(name, lo, hi)
+    local v = tonumber(config[name])
+    if v == nil then v = DEFAULTS[name] end
+    if v < lo then v = lo end
+    if v > hi then v = hi end
+    return v
+  end
+  local maxZoom = num("max_zoom", 110, 400)
+  local zoomStep = num("zoom_step", 2, 50)
+  local smoothTime = num("smooth_time", 0, 1000)
+  settings.maxZoom = maxZoom / 100
+  settings.stepFactor = 1 + zoomStep / 100
+  -- the glide reaches the target in about smooth_time: exp(-4) is 2 % left
+  settings.tau = smoothTime / 4
+  local anchor = config.anchor
+  if anchor ~= "cursor" and anchor ~= "center" then anchor = DEFAULTS.anchor end
+  settings.anchor = anchor
+  local label = config.label
+  if label ~= "while_zoomed" and label ~= "always" and label ~= "never" then label = DEFAULTS.label end
+  settings.label = label
+  local smooth = config.smooth_image
+  if smooth == nil then smooth = DEFAULTS.smooth_image end
+  settings.smooth = (smooth == true or smooth == "true")
+end
+
+local function findBoxReads(fn, box, what)
+  local found = {}
+  for p = fn, fn + 0x100 do
+    local v = u32(p)
+    if v >= box and v <= box + 12 and (v - box) % 4 == 0 then
+      local b1, b2 = byteAt(p - 1), byteAt(p - 2)
+      if b1 == 0xA1 or (b2 == 0x8B and (b1 == 0x15 or b1 == 0x0D or b1 == 0x1D or b1 == 0x35 or b1 == 0x3D or b1 == 0x2D)) then
+        found[#found + 1] = { at = p, k = v - box }
+      end
+    end
+  end
+  if #found ~= 4 then fail(string.format("%s reads the box %d times, not 4", what, #found)) end
+  return found
+end
+
+function M:enable(config)
+  readSettings(config)
+
+  -- find everything first; nothing is patched before all of it was found
+  local frame = scan("frame")
+  local hover = scan("hover")
+  local walltip = scan("walltip")
+  local ubpp = scan("ubpp")
+  local setup = scan("setup")
+  local scroll = scan("scroll")
+  local resetupFn = scan("resetup")
+  local mapsizeFn = scan("mapsize")
+  local wheel = scan("wheel")
+  local sel1, sel2, sel3, hit = scan("sel1"), scan("sel2"), scan("sel3"), scan("hit")
+  local text, box, res = scan("text"), scan("box"), scan("res")
+  local modal, minimap, momp = scan("modal"), scan("minimap"), scan("momp")
+  local ctw, time = scan("ctw"), scan("time")
+
+  A.vp = u32(frame + 26)
+  A.hudflag = u32(frame + 9)
+  A.mousex = u32(hover + 17)
+  A.mousey = u32(hover + 34)
+  A.surfptr = u32(hover + 2)
+  A.camx = u32(res + 4)
+  A.resx = u32(res + 10)
+  A.camy = u32(res + 24)
+  A.resy = u32(res + 33)
+  A.colormode = A.resx + 0x1C          -- window struct +0x54 (0x565 or 0x555), resX is +0x38
+  A.rectl = u32(setup + 11)
+  A.rectt = u32(setup + 17)
+  A.sc30, A.sc34, A.sc2c = u32(scroll + 2), u32(scroll + 12), u32(scroll + 17)
+  A.modal = u32(modal + 29)
+  A.mmstate = u32(minimap + 19)
+  A.textmgr = u32(text + 53)
+  A.texttarget = u32(text + 59)
+  A.textfn = callTarget(text + 67)
+  A.pencil = u32(box + 19)
+  A.pentarget = u32(box + 25)
+  A.boxfn = callTarget(box + 33)
+  A.timeget = u32(time + 4)
+  A.wheeloff = u32(wheel + 8)
+
+  -- the pieces have to agree with each other
+  if u32(frame + 60) ~= A.vp then fail("two different views in the frame code") end
+  if A.camx ~= A.vp + 0x80 or A.camy ~= A.vp + 0x84 then fail("the camera is not where the view is") end
+  if A.surfptr ~= A.resx + 0xA0 or A.hudflag ~= A.resx + 0x98 then fail("the window struct does not line up") end
+  if u32(walltip + 16) ~= A.mousex or u32(walltip + 58) ~= A.mousex
+    or u32(walltip + 28) ~= A.mousey or u32(walltip + 40) ~= A.mousey then
+    fail("the wall cost bubble does not read the mouse")
+  end
+  if A.sc2c + 4 ~= A.sc30 or A.sc30 + 4 ~= A.sc34 then fail("the scroll speeds are not where expected") end
+  if scroll < setup or scroll > setup + 0x1200 then fail("the scroll speeds are not in setupViewport") end
+  if A.wheeloff ~= 0x1F8 then fail("the wheel field moved") end
+  -- updateBuildingPreviewPosition starts 0xE7 before the hook with the stack this hook expects
+  expect(ubpp + 10 - 0xE7, { 0x83, 0xEC, 0x28, 0x53, 0x55, 0x8B, 0x6C, 0x24, 0x38, 0x56, 0x8B, 0xF1 },
+    "updateBuildingPreviewPosition")
+  local renderMap = callTarget(frame + 36)
+  local rdeFn = callTarget(frame + 41)
+  local ubppFn = callTarget(frame + 64)
+  local mompFn = callTarget(momp + 10)
+  local mouseBase = A.mousex - 0x10                     -- MouseState
+  local selBox, hitBox = mouseBase + 0x60, mouseBase + 0x80
+  local sel1Reads = findBoxReads(sel1, selBox, "drag box selection")
+  local sel2Reads = findBoxReads(sel2, selBox, "drag box selection (own units)")
+  local sel3Reads = findBoxReads(sel3, selBox, "drag box selection (first unit)")
+  local hitReads = findBoxReads(hit, hitBox, "click box")
+  expect(sel1, { 0x83, 0xEC, 0x3C, 0x53, 0x33, 0xDB }, "drag box selection")
+  expect(sel2, { 0x83, 0xEC, 0x14, 0xA1 }, "drag box selection (own units)")
+  expect(sel3, { 0xA1 }, "drag box selection (first unit)")
+  expect(hit, { 0x83, 0xEC, 0x14, 0xA1 }, "click box")
+  if u32(sel2 + 4) ~= selBox or u32(sel3 + 1) ~= selBox or u32(hit + 4) ~= hitBox then
+    fail("a box reader does not start with the box")
+  end
+
+  -- memory
+  D = core.allocate(DATA_SIZE, true)
+  for o = 0, DATA_SIZE - 4, 4 do w32(D + o, 0) end
+  local buf = core.allocate(LINE * 4 * 4, true)
+  local COLOFF, COLW, LINE0, LINE1 = buf, buf + LINE * 4, buf + LINE * 8, buf + LINE * 12
+  w32(D + OFF.SMOOTH, settings.smooth and 1 or 0)
+  setFactor(1)
+  -- the game's values until the first setupViewport call
+  local vpVals = { 0x88, 0x8C, 0xAC, 0xB0, 0xA4, 0xA8 }
+  for i, o in ipairs(vpVals) do w32(D + OFF.BASE + 4 * (i - 1), s32(A.vp + o)) end
+  w32(D + OFF.BASE + 24, s32(A.sc2c))
+  w32(D + OFF.BASE + 28, s32(A.sc30))
+  w32(D + OFF.BASE + 32, s32(A.sc34))
+
+  local values = {
+    D_RFIX = D + OFF.RFIX, D_MFIX = D + OFF.MFIX, D_ACTIVE = D + OFF.ACTIVE, D_WHEEL = D + OFF.WHEEL,
+    D_NEEDSTEP = D + OFF.NEEDSTEP, D_SMX = D + OFF.SMX, D_SMY = D + OFF.SMY, D_NOW = D + OFF.NOW,
+    D_MAPFRAME = D + OFF.MAPFRAME, D_LABELON = D + OFF.LABELON, D_SMOOTH = D + OFF.SMOOTH,
+    D_LABELW = D + OFF.LABELW, D_BASE = D + OFF.BASE,
+    D_UW = D + OFF.UW, D_UH = D + OFF.UH, D_UBASE = D + OFF.UBASE, D_UMASK = D + OFF.UMASK,
+    D_UROUND = D + OFF.UROUND, D_UALPHA = D + OFF.UALPHA, D_UA31 = D + OFF.UA31,
+    D_UCACHED = D + OFF.UCACHED, D_ULA = D + OFF.ULA, D_ULB = D + OFF.ULB, D_UDY = D + OFF.UDY,
+    D_UWY = D + OFF.UWY, D_UWYC = D + OFF.UWYC,
+    D_LL = D + OFF.LL, D_LT = D + OFF.LT, D_LR = D + OFF.LR, D_LB = D + OFF.LB,
+    D_LABELSTR = D + OFF.LABELSTR,
+    COLOFF = COLOFF, COLW = COLW, LINE0 = LINE0, LINE1 = LINE1,
+    TIMEGET = A.timeget, MOUSEX = A.mousex, MOUSEY = A.mousey,
+    RESX = A.resx, RESY = A.resy, HUDFLAG = A.hudflag, SURFPTR = A.surfptr,
+    CAMX = A.camx, CAMY = A.camy, COLORMODE = A.colormode, VPZOOM = A.vp + VP_ZOOMED_OUT,
+    SC2C = A.sc2c, SC30 = A.sc30, SC34 = A.sc34,
+    RECTL = A.rectl, RECTT = A.rectt, WHEELOFF = A.wheeloff,
+    MODAL = A.modal, MMSTATE = A.mmstate,
+    PENTARGET = A.pentarget, PENCIL = A.pencil, BOXFN = A.boxfn,
+    TEXTTARGET = A.texttarget, TEXTMGR = A.textmgr, TEXTFN = A.textfn,
+    RENDERMAP = renderMap, RDE = rdeFn, UBPPFN = ubppFn, MOMPFN = mompFn,
+    MAPSIZE = mapsizeFn, SETUPFN = setup,
+    UB_TARGET = (ubpp + 20 + s32(ubpp + 16)) & 0xFFFFFFFF, UB_BACK = ubpp + 20,
+  }
+
+  -- lua runs only while the wheel moves or the zoom glides
+  local pad = core.allocateCode({ 0x90, 0x90, 0x90, 0x90, 0x90, 0xC3 })
+  values.PAD = pad
+
+  values.UPSCALE = assemble(templates.upscale, values, "upscale")
+  local preStub = assemble(templates.pre, values, "pre")
+  local rdeStub = assemble(templates.rde, values, "rde")
+  local ucallStub = assemble(templates.ucall, values, "ucall")
+  local setupStub = assemble(templates.setup, values, "setup")
+  local ubppStub = assemble(templates.ubpp, values, "ubpp")
+  local wheelStub = assemble(templates.wheel, values, "wheel")
+  local labelStub = assemble(templates.label, values, "label")
+  values.CALCBOX = assemble(templates.calcbox, values, "calcbox")
+
+  local function boxStub(fn, relocated, size, src, dst, what)
+    local script = templates.boxEntry:gsub("RELOC", relocated)
+    local v = { BOXSRC = src, BOXDST = dst, CALCBOX = values.CALCBOX, BOXBACK = fn + size }
+    return assemble(script, v, what)
+  end
+  local sel1Stub = boxStub(sel1, "  sub esp, 0x3C\n  push ebx\n  xor ebx, ebx", 6, selBox, D + OFF.WB, "sel1")
+  local sel2Stub = boxStub(sel2, "  sub esp, 0x14\n  mov eax, [" .. string.format("0x%X", D + OFF.WB) .. "]",
+    8, selBox, D + OFF.WB, "sel2")
+  local sel3Stub = boxStub(sel3, "  mov eax, [" .. string.format("0x%X", D + OFF.WB) .. "]",
+    5, selBox, D + OFF.WB, "sel3")
+  local hitStub = boxStub(hit, "  sub esp, 0x14\n  mov eax, [" .. string.format("0x%X", D + OFF.HB) .. "]",
+    8, hitBox, D + OFF.HB, "hit")
+
+  resetup = core.exposeCode(resetupFn, 2, 1)
+  mapsize = core.exposeCode(mapsizeFn, 1, 1)
+  textWidth = core.exposeCode(ctw, 3, 1)
+
+  core.detourCode(function(registers)
+    safeStep()
+    return registers
+  end, pad, 5)
+
+  -- patch
+  writeCall(frame + 36, preStub)
+  writeCall(frame + 41, rdeStub)
+  writeCall(frame + 64, ucallStub)
+  writeOperand(hover + 17, D + OFF.SMX)
+  writeOperand(hover + 34, D + OFF.SMY)
+  writeOperand(walltip + 16, D + OFF.SMX)
+  writeOperand(walltip + 58, D + OFF.SMX)
+  writeOperand(walltip + 28, D + OFF.SMY)
+  writeOperand(walltip + 40, D + OFF.SMY)
+  writeJump(ubpp + 10, ubppStub, 10)
+  writeJump(setup, setupStub, 8)
+  writeJump(wheel, wheelStub, 5)
+  local function redirect(reads, fn, size, dst)
+    for _, r in ipairs(reads) do
+      if r.at >= fn + size then writeOperand(r.at, dst + r.k) end
+    end
+  end
+  redirect(sel1Reads, sel1, 6, D + OFF.WB)
+  redirect(sel2Reads, sel2, 8, D + OFF.WB)
+  redirect(sel3Reads, sel3, 5, D + OFF.WB)
+  redirect(hitReads, hit, 8, D + OFF.HB)
+  writeJump(sel1, sel1Stub, 6)
+  writeJump(sel2, sel2Stub, 8)
+  writeJump(sel3, sel3Stub, 5)
+  writeJump(hit, hitStub, 8)
+  writeCall(momp + 10, labelStub)
+
+  cur, target = 1.0, 1.0
+  updateLabel(false)
+  w32(D + OFF.LABELON, settings.label == "always" and 1 or 0)
+  w32(D + OFF.NEEDSTEP, 0)
+  log(INFO, string.format("smooth-zoom: on, up to %d %%, %d %% per wheel notch", math.floor(settings.maxZoom * 100 + 0.5),
+    math.floor((settings.stepFactor - 1) * 100 + 0.5)))
+end
+
+function M:disable(config)
+end
+
+return M

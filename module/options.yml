@@ -1,0 +1,70 @@
+meta:
+  version: 1.0.0
+options:
+- display: GroupBox
+  category: [Smooth Zoom]
+  header: '{{zoom_group}}'
+  text: '{{zoom_group_descr}}'
+  hasHeader: true
+  children:
+  - url: smooth-zoom.max_zoom
+    name: smooth-zoom-max-zoom
+    text: '{{max_zoom}}'
+    tooltip: '{{max_zoom_tooltip}}'
+    display: Number
+    contents:
+      type: integer
+      value: 300
+      min: 110
+      max: 400
+      step: 10
+  - url: smooth-zoom.zoom_step
+    name: smooth-zoom-zoom-step
+    text: '{{zoom_step}}'
+    tooltip: '{{zoom_step_tooltip}}'
+    display: Number
+    contents:
+      type: integer
+      value: 10
+      min: 2
+      max: 50
+      step: 1
+  - url: smooth-zoom.smooth_time
+    name: smooth-zoom-smooth-time
+    text: '{{smooth_time}}'
+    tooltip: '{{smooth_time_tooltip}}'
+    display: Number
+    contents:
+      type: integer
+      value: 120
+      min: 0
+      max: 1000
+      step: 10
+  - url: smooth-zoom.anchor
+    name: smooth-zoom-anchor
+    text: '{{anchor}}'
+    tooltip: '{{anchor_tooltip}}'
+    display: Choice
+    contents:
+      value: cursor
+      choices:
+      - { name: cursor, text: '{{anchor_cursor}}' }
+      - { name: center, text: '{{anchor_center}}' }
+  - url: smooth-zoom.smooth_image
+    name: smooth-zoom-smooth-image
+    text: '{{smooth_image}}'
+    tooltip: '{{smooth_image_tooltip}}'
+    display: Switch
+    contents:
+      value: true
+  - url: smooth-zoom.label
+    name: smooth-zoom-label
+    text: '{{label}}'
+    tooltip: '{{label_tooltip}}'
+    display: Choice
+    contents:
+      value: while_zoomed
+      choices:
+      - { name: while_zoomed, text: '{{label_while_zoomed}}' }
+      - { name: always, text: '{{label_always}}' }
+      - { name: never, text: '{{label_never}}' }
