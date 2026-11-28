@@ -677,7 +677,7 @@ function M:enable(config)
   updateLabel(false)
   w32(D + OFF.LABELON, settings.label == "always" and 1 or 0)
   w32(D + OFF.NEEDSTEP, 0)
-  log(INFO, string.format("smooth-zoom: on, %d %% to %d %%, %d %% per notch, %s",
+  log(INFO, string.format("smooth-zoom: on, %d to %d percent, %d percent per notch, %s",
     math.floor(settings.minZoom * 100 + 0.5), math.floor(settings.maxZoom * 100 + 0.5),
     math.floor((settings.stepFactor - 1) * 100 + 0.5), settings.wheel == "always" and "wheel" or "Shift + wheel"))
 end
