@@ -18,6 +18,27 @@ options:
       min: 110
       max: 400
       step: 10
+  - url: smooth-zoom.min_zoom
+    name: smooth-zoom-min-zoom
+    text: '{{min_zoom}}'
+    tooltip: '{{min_zoom_tooltip}}'
+    display: Number
+    contents:
+      type: integer
+      value: 50
+      min: 50
+      max: 100
+      step: 5
+  - url: smooth-zoom.wheel
+    name: smooth-zoom-wheel
+    text: '{{wheel}}'
+    tooltip: '{{wheel_tooltip}}'
+    display: Choice
+    contents:
+      value: ctrl
+      choices:
+      - { name: ctrl, text: '{{wheel_ctrl}}' }
+      - { name: always, text: '{{wheel_always}}' }
   - url: smooth-zoom.zoom_step
     name: smooth-zoom-zoom-step
     text: '{{zoom_step}}'

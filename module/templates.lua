@@ -5,7 +5,7 @@
 local T = {}
 
 -- Replaces `call renderMap`. Runs before the map is drawn: takes the time, lets lua step the
--- zoom when the wheel moved or an animation runs, latches "magnified this frame" and works out
+-- zoom when the wheel moved, an animation runs or the Z key switched the game's zoom, latches "magnified this frame" and works out
 -- where the mouse is on the (smaller) map picture. Then it goes on into renderMap, which
 -- returns to the game's call site.
 T.pre = [[
@@ -13,9 +13,13 @@ T.pre = [[
   call dword [TIMEGET]
   mov [D_NOW], eax
   mov dword [D_MAPFRAME], 1
+  mov eax, [VPZOOM]
+  cmp eax, [D_LASTFLAG]
+  jne pre_step
   mov eax, [D_WHEEL]
   or eax, [D_NEEDSTEP]
   jz pre_nostep
+pre_step:
   call PAD
 pre_nostep:
   xor eax, eax
@@ -461,10 +465,32 @@ T.ubpp = [[
   jmp UB_BACK
 ]]
 
--- The game's wheel handler: count the wheel for the zoom, then do what it did.
+-- The game's wheel handler. Over the map in a game (no dialog open), with Ctrl held (or always,
+-- in "wheel" mode) the wheel goes to the zoom and the game gets no wheel at all, so its
+-- "wheel jumps to the keeps" (ViewToKeeps) does not fire. Otherwise the game gets it as before.
 T.wheel = [[
   movsx eax, word [esp+4]
+  cmp dword [D_INMAP], 0
+  je wh_pass
+  cmp dword [VPMOUSE], 0
+  je wh_pass
+  cmp dword [MODAL], 0
+  jne wh_pass
+  cmp dword [D_WHEELMODE], 0
+  jne wh_take
+  push eax
+  push ecx
+  push 0x11
+  call dword [GETASYNC]
+  test ax, 0x8000
+  pop ecx
+  pop eax
+  jz wh_pass
+wh_take:
   add [D_WHEEL], eax
+  mov word [ecx+WHEELOFF], 0
+  ret 4
+wh_pass:
   mov ax, [esp+4]
   mov [ecx+WHEELOFF], ax
   ret 4
@@ -534,7 +560,9 @@ RELOC
 -- corner (bottom right of the screen without the menu).
 T.label = [[
   call MOMPFN
-  cmp dword [D_MAPFRAME], 0
+  mov eax, [D_MAPFRAME]
+  mov [D_INMAP], eax
+  test eax, eax
   je lb_ret
   mov dword [D_MAPFRAME], 0
   cmp dword [D_LABELON], 0

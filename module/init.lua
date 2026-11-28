@@ -17,9 +17,12 @@
 --   * Everything that turns the mouse into a map position gets the mouse divided by the zoom:
 --     the marker pixel that finds the unit or building under the mouse, the tile under the
 --     mouse, the wall cost bubble, the drag-select box and the click box.
---   * The wheel is counted in the game's own wheel handler. Zoom steps run in lua only while
---     the wheel moves or the zoom glides; the rest is assembly (templates.lua).
---   * The Z key (the game's zoom out) still works and the zoom works on top of it.
+--   * The wheel is counted in the game's own wheel handler: Ctrl + wheel over the map (or the
+--     wheel alone, if set) zooms, and the game then gets no wheel, so its "wheel jumps through
+--     the keeps" does not fire. Zoom steps run in lua only while the wheel moves, the zoom glides
+--     or the Z key was pressed; the rest is assembly (templates.lua).
+--   * Below 100 % the game's own zoomed-out view (the Z key's) is used and magnified to the
+--     wanted size. The Z key still works; it halves or doubles the zoom.
 
 local templates = require("templates")
 
@@ -59,10 +62,14 @@ local AOB = {
   ctw = "56 8B 74 24 08 85 F6 75 06 33 C0 5E C2 08 00 8B C6 57 8D 78 01 8A 10 83 C0 01 84 D2 75 F7 "
     .. "2B C7 50 8B 44 24 14 8D 44 C0 12 56 8D 0C 81 E8",
   time = "51 56 FF 15 ? ? ? ? 8B 35 ? ? ? ? 33 C9 3B F1",
+  -- the game's one GetAsyncKeyState call: push 0x28 / call [import] / test ax, ax
+  async = "6A 28 FF 15 ? ? ? ? 66 85 C0",
 }
 
 local DEFAULTS = {
   max_zoom = 300,        -- percent
+  min_zoom = 50,         -- percent; below 100 the game's zoomed-out view (Z) is used
+  wheel = "ctrl",        -- "ctrl": Ctrl + wheel zooms, "always": the wheel zooms
   zoom_step = 10,        -- percent per wheel notch
   smooth_time = 120,     -- ms, 0 = jump
   anchor = "cursor",     -- "cursor" or "center"
@@ -78,6 +85,7 @@ local OFF = {
   UW = 0x80, UH = 0x84, UBASE = 0x88, UMASK = 0x8C, UROUND = 0x90, UALPHA = 0x94, UA31 = 0x98,
   UCACHED = 0x9C, ULA = 0xA0, ULB = 0xA4, UDY = 0xA8, UWY = 0xAC, UWYC = 0xB0,
   LL = 0xB4, LT = 0xB8, LR = 0xBC, LB = 0xC0,
+  LASTFLAG = 0xC4, WHEELMODE = 0xC8, INMAP = 0xCC,
   LABELSTR = 0xD0,
 }
 local DATA_SIZE = 0x100
@@ -170,7 +178,13 @@ end
 local A = {}            -- addresses
 local D                 -- data block
 local settings = {}
-local cur, target = 1.0, 1.0
+-- The zoom is a scale: screen pixels per map pixel of the game's normal view (Z key off).
+-- 1 = the game's normal view, 0.5 = the game's zoomed-out view (Z), 2 = everything twice as big.
+-- It is the game's own zoom level (normal 1, zoomed out 0.5) times the magnification `mag`
+-- (>= 1) this module adds by enlarging a smaller picture. Below 1 the zoomed-out view is used.
+local mag = 1.0                -- magnification now
+local curS, target = 1.0, 1.0  -- scale now, scale the glide goes to
+local lastFlag = nil           -- the game's zoom level at the last step (to notice the Z key)
 local anchorX, anchorY = 0, 0
 local fracX, fracY = 0.0, 0.0
 local lastNow = nil
@@ -184,6 +198,8 @@ local function mapArea()
   if s32(A.hudflag) ~= 2 then h = h - 128 end
   return w, h
 end
+
+local function zoomedOut() return u32(A.vp + VP_ZOOMED_OUT) ~= 0 end
 
 local function setFactor(m)
   local r, mf = 0x10000, 0x10000
@@ -200,7 +216,7 @@ end
 -- The label text ("150%") and its box width. The game's text width is only asked for once the
 -- game runs (its fonts are not loaded while modules are enabled).
 local function updateLabel(measure)
-  local percent = math.floor(cur * 100 + 0.5)
+  local percent = math.floor(curS * 100 + 0.5)
   local text = tostring(percent) .. "%"
   local bytes = {}
   for i = 1, #text do bytes[#bytes + 1] = text:byte(i) end
@@ -214,16 +230,32 @@ local function updateLabel(measure)
   w32(D + OFF.LABELW, width + 12)
 end
 
--- Change the zoom to m: new table values (through the game's resetupViewport, which keeps the
--- middle), then the camera moved so the anchor point stays where it is on the screen.
-local function apply(m)
-  local old = cur
-  local zoomFlag = u32(A.vp + VP_ZOOMED_OUT)
-  local f = (zoomFlag ~= 0) and 2 or 1
+-- The lowest and highest scale the wheel may go to now.
+local function range()
+  if settings.minZoom < 1 then
+    return math.min(settings.minZoom, curS), math.max(settings.maxZoom, curS)
+  end
+  -- no zooming out: magnification only, on top of whatever the Z key chose
+  local base = zoomedOut() and 0.5 or 1
+  return base, math.max(base * settings.maxZoom, curS)
+end
+
+-- Change the scale to s. The game's zoom level (only when zooming out is allowed: below 100 %
+-- the zoomed-out view, else the normal one) and the magnification go in through the game's
+-- resetupViewport (which keeps the middle and runs setupViewport). Then the camera is moved so
+-- the anchor point stays where it is: one screen pixel is 1 / scale map pixels, so the camera
+-- moves by anchor * (1 / old - 1 / new).
+local function apply(s)
+  local flag = u32(A.vp + VP_ZOOMED_OUT)
+  if settings.minZoom < 1 then flag = (s < 1 - 1e-9) and 1 or 0 end
+  local base = (flag ~= 0) and 0.5 or 1
+  local m = s / base
+  if m < 1 then m = 1 end
   local vx, vy = s32(A.vp + VP_X), s32(A.vp + VP_Y)
+  local old = curS
   setFactor(m)
-  resetup(A.vp, zoomFlag)
-  local k = f * (1 / old - 1 / m)
+  resetup(A.vp, flag)
+  local k = 1 / old - 1 / (base * m)
   local ex = anchorX * k + fracX
   local ey = anchorY * k + fracY
   local ix, iy = math.floor(ex + 0.5), math.floor(ey + 0.5)
@@ -231,7 +263,8 @@ local function apply(m)
   w32(A.vp + VP_X, vx + ix)
   w32(A.vp + VP_Y, vy + iy)
   mapsize(A.vp)
-  cur = m
+  mag = m
+  curS = base * m
   updateLabel(true)
 end
 
@@ -261,33 +294,50 @@ local function step()
   end
   lastNow = now
 
+  -- The Z key switched the game's zoom: the scale halved or doubled with it, and so does the
+  -- target of a glide that is on.
+  local flag = u32(A.vp + VP_ZOOMED_OUT)
+  local base = (flag ~= 0) and 0.5 or 1
+  if lastFlag ~= nil and flag ~= lastFlag then
+    local s = base * mag
+    target = target * (s / curS)
+    curS = s
+    updateLabel(true)
+    if curS == 1 then hideAt = now + 1500 end
+  end
+  curS = base * mag
+
   if acc ~= 0 and canZoom() then
+    local lo, hi = range()
     local t = target * (settings.stepFactor ^ (acc / 120))
-    if t < 1.004 then t = 1 end
-    if t > settings.maxZoom then t = settings.maxZoom end
+    local home = (settings.minZoom < 1) and 1 or base
+    if math.abs(t - home) < 0.004 * home then t = home end
+    if t < lo then t = lo end
+    if t > hi then t = hi end
     if t ~= target then
       target = t
       takeAnchor()
     end
   end
 
-  if cur ~= target then
-    local m = target
+  if curS ~= target then
+    local s = target
     if settings.tau > 0 then
-      m = target + (cur - target) * math.exp(-dt / settings.tau)
-      if math.abs(m - target) < 0.002 * target then m = target end
+      s = target + (curS - target) * math.exp(-dt / settings.tau)
+      if math.abs(s - target) < 0.002 * target then s = target end
     end
-    apply(m)
-    if m == 1 then hideAt = now + 1500 end
+    apply(s)
+    if math.abs(curS - target) < 1e-9 then curS = target end
+    if curS == 1 then hideAt = now + 1500 end
   end
-  animating = (cur ~= target)
+  animating = (curS ~= target)
 
   local labelOn = 0
   local waiting = false
   if settings.label == "always" then
     labelOn = 1
   elseif settings.label == "while_zoomed" then
-    if cur ~= 1 or animating then
+    if curS ~= 1 or animating then
       labelOn = 1
     elseif now < hideAt then
       labelOn = 1
@@ -296,18 +346,25 @@ local function step()
   end
   w32(D + OFF.LABELON, labelOn)
   w32(D + OFF.NEEDSTEP, (animating or waiting) and 1 or 0)
+  lastFlag = u32(A.vp + VP_ZOOMED_OUT)
+  w32(D + OFF.LASTFLAG, lastFlag)
 end
 
--- If a step fails, go back to 100 % and stop stepping, so the game keeps running as normal.
+-- If a step fails, drop the magnification and stop stepping, so the game keeps running.
 local function safeStep()
   local ok, err = pcall(step)
   if not ok then
     log(ERROR, "smooth-zoom: " .. tostring(err))
     w32(D + OFF.NEEDSTEP, 0)
     w32(D + OFF.WHEEL, 0)
-    cur, target, animating = 1.0, 1.0, false
+    mag, animating = 1.0, false
     setFactor(1)
     pcall(resetup, A.vp, u32(A.vp + VP_ZOOMED_OUT))
+    local flag = u32(A.vp + VP_ZOOMED_OUT)
+    curS = (flag ~= 0) and 0.5 or 1
+    target = curS
+    lastFlag = flag
+    w32(D + OFF.LASTFLAG, flag)
     pcall(updateLabel, true)
   end
 end
@@ -326,9 +383,11 @@ local function readSettings(config)
     return v
   end
   local maxZoom = num("max_zoom", 110, 400)
+  local minZoom = num("min_zoom", 50, 100)
   local zoomStep = num("zoom_step", 2, 50)
   local smoothTime = num("smooth_time", 0, 1000)
   settings.maxZoom = maxZoom / 100
+  settings.minZoom = minZoom / 100
   settings.stepFactor = 1 + zoomStep / 100
   -- the glide reaches the target in about smooth_time: exp(-4) is 2 % left
   settings.tau = smoothTime / 4
@@ -341,6 +400,9 @@ local function readSettings(config)
   local smooth = config.smooth_image
   if smooth == nil then smooth = DEFAULTS.smooth_image end
   settings.smooth = (smooth == true or smooth == "true")
+  local wheel = config.wheel
+  if wheel ~= "ctrl" and wheel ~= "always" then wheel = DEFAULTS.wheel end
+  settings.wheel = wheel
 end
 
 local function findBoxReads(fn, box, what)
@@ -374,7 +436,7 @@ function M:enable(config)
   local sel1, sel2, sel3, hit = scan("sel1"), scan("sel2"), scan("sel3"), scan("hit")
   local text, box, res = scan("text"), scan("box"), scan("res")
   local modal, minimap, momp = scan("modal"), scan("minimap"), scan("momp")
-  local ctw, time = scan("ctw"), scan("time")
+  local ctw, time, async = scan("ctw"), scan("time"), scan("async")
 
   A.vp = u32(frame + 26)
   A.hudflag = u32(frame + 9)
@@ -398,6 +460,7 @@ function M:enable(config)
   A.pentarget = u32(box + 25)
   A.boxfn = callTarget(box + 33)
   A.timeget = u32(time + 4)
+  A.getasync = u32(async + 4)
   A.wheeloff = u32(wheel + 8)
 
   -- the pieces have to agree with each other
@@ -438,6 +501,7 @@ function M:enable(config)
   local buf = core.allocate(LINE * 4 * 4, true)
   local COLOFF, COLW, LINE0, LINE1 = buf, buf + LINE * 4, buf + LINE * 8, buf + LINE * 12
   w32(D + OFF.SMOOTH, settings.smooth and 1 or 0)
+  w32(D + OFF.WHEELMODE, settings.wheel == "always" and 1 or 0)
   setFactor(1)
   -- the game's values until the first setupViewport call
   local vpVals = { 0x88, 0x8C, 0xAC, 0xB0, 0xA4, 0xA8 }
@@ -456,7 +520,8 @@ function M:enable(config)
     D_UCACHED = D + OFF.UCACHED, D_ULA = D + OFF.ULA, D_ULB = D + OFF.ULB, D_UDY = D + OFF.UDY,
     D_UWY = D + OFF.UWY, D_UWYC = D + OFF.UWYC,
     D_LL = D + OFF.LL, D_LT = D + OFF.LT, D_LR = D + OFF.LR, D_LB = D + OFF.LB,
-    D_LABELSTR = D + OFF.LABELSTR,
+    D_LABELSTR = D + OFF.LABELSTR, D_LASTFLAG = D + OFF.LASTFLAG, D_WHEELMODE = D + OFF.WHEELMODE,
+    D_INMAP = D + OFF.INMAP, GETASYNC = A.getasync, VPMOUSE = A.vp + VP_MOUSE_IN_MAP,
     COLOFF = COLOFF, COLW = COLW, LINE0 = LINE0, LINE1 = LINE1,
     TIMEGET = A.timeget, MOUSEX = A.mousex, MOUSEY = A.mousey,
     RESX = A.resx, RESY = A.resy, HUDFLAG = A.hudflag, SURFPTR = A.surfptr,
@@ -535,12 +600,13 @@ function M:enable(config)
   writeJump(hit, hitStub, 8)
   writeCall(momp + 10, labelStub)
 
-  cur, target = 1.0, 1.0
+  mag, curS, target = 1.0, 1.0, 1.0
   updateLabel(false)
   w32(D + OFF.LABELON, settings.label == "always" and 1 or 0)
   w32(D + OFF.NEEDSTEP, 0)
-  log(INFO, string.format("smooth-zoom: on, up to %d %%, %d %% per wheel notch", math.floor(settings.maxZoom * 100 + 0.5),
-    math.floor((settings.stepFactor - 1) * 100 + 0.5)))
+  log(INFO, string.format("smooth-zoom: on, %d %% to %d %%, %d %% per notch, %s",
+    math.floor(settings.minZoom * 100 + 0.5), math.floor(settings.maxZoom * 100 + 0.5),
+    math.floor((settings.stepFactor - 1) * 100 + 0.5), settings.wheel == "always" and "wheel" or "Ctrl + wheel"))
 end
 
 function M:disable(config)
