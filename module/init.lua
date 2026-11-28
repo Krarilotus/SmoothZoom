@@ -410,7 +410,7 @@ end
 local function safeStep()
   local ok, err = pcall(step)
   if not ok then
-    log(ERROR, "smooth-zoom: " .. tostring(err))
+    log(ERROR, "smooth-zoom: " .. (tostring(err):gsub("%%", " percent")))
     w32(D + OFF.NEEDSTEP, 0)
     w32(D + OFF.WHEEL, 0)
     mag, animating = 1.0, false
