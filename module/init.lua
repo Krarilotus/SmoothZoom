@@ -17,10 +17,10 @@
 --   * Everything that turns the mouse into a map position gets the mouse divided by the zoom:
 --     the marker pixel that finds the unit or building under the mouse, the tile under the
 --     mouse, the wall cost bubble, the drag-select box and the click box.
---   * The wheel is counted in the game's own wheel handler: Shift + wheel over the map (or the
---     wheel alone, if set) zooms, and the game then gets no wheel, so its "wheel jumps through
---     the keeps" does not fire. Zoom steps run in lua only while the wheel moves, the zoom glides
---     or the Z key was pressed; the rest is assembly (templates.lua).
+--   * Zoom in and zoom out are Custom Hotkeys actions, on the mouse wheel by default. Custom
+--     Hotkeys keeps a handled wheel notch from the game, so its "wheel jumps through the keeps"
+--     does not fire. Zoom steps run in lua only while the wheel moves, the zoom glides or the Z
+--     key was pressed; the rest is assembly (templates.lua).
 --   * Below 100 % the game's own zoomed-out view (the Z key's) is used and magnified to the
 --     wanted size. The Z key still works; it halves or doubles the zoom.
 
@@ -43,10 +43,10 @@ local AOB = {
   -- updateBuildingPreviewPosition: end of the "mouse over a menu part" loop
   ubpp = "83 C2 10 83 F8 FF 8B CA 75 A9 33 C9 39 0E 0F 85 ? ? ? ? 83 3D",
   setup = "8B 44 24 04 8B 54 24 0C 53 89 81 ? ? ? ? 89 81 ? ? ? ? 8B 44 24 14",
-  scroll = "C7 05 ? ? ? ? 14 00 00 00 89 35 ? ? ? ? A3 ? ? ? ?",
+  -- setupViewport: the scroll speeds and centre tile of its first resolution branch
+  scroll = "C7 05 ? ? ? ? 14 00 00 00 89 35 ? ? ? ? A3 ? ? ? ? 89 91 A4 00 00 00 C7 81 A8 00 00 00 07 00 00 00",
   resetup = "8B 81 B0 00 00 00 8B 51 7C 56 8B B1 AC 00 00 00 57 8D 3C C2",
   mapsize = "B8 90 01 00 00 2B 05 ? ? ? ? 3D 90 01 00 00 75 02 33 C0 53 99 2B C2 55 8B A9 90 00 00 00",
-  wheel = "66 8B 44 24 04 66 89 81 F8 01 00 00 C2 04 00",
   sel1 = "83 EC 3C 53 33 DB 55 89 99 ? ? ? ? A1",
   sel2 = "83 EC 14 A1 ? ? ? ? 8B 15 ? ? ? ? 3B C2 89 4C 24 10",
   sel3 = "A1 ? ? ? ? 8B 15 ? ? ? ? 83 EC 10 3B C2",
@@ -62,8 +62,6 @@ local AOB = {
   ctw = "56 8B 74 24 08 85 F6 75 06 33 C0 5E C2 08 00 8B C6 57 8D 78 01 8A 10 83 C0 01 84 D2 75 F7 "
     .. "2B C7 50 8B 44 24 14 8D 44 C0 12 56 8D 0C 81 E8",
   time = "51 56 FF 15 ? ? ? ? 8B 35 ? ? ? ? 33 C9 3B F1",
-  -- the game's one GetAsyncKeyState call: push 0x28 / call [import] / test ax, ax
-  async = "6A 28 FF 15 ? ? ? ? 66 85 C0",
   -- renderMap, the first table index: lea edx,[eax+esi-2] / mov ecx,ebx / mov [esp+0x40],edx /
   -- call resetBatchedRender / mov eax,[ebx+edx*4+table]
   rows = "8D 54 30 FE 8B CB 89 54 24 40 E8 ? ? ? ? 8B 84 93 E8 E5 04 00",
@@ -76,7 +74,6 @@ local DEFAULTS = {
   max_zoom = 300,        -- percent
   min_zoom = 50,         -- percent; below 100 the game's zoomed-out view (Z) is used
   whole_map = true,      -- zoom out until the whole map is in view (as far as it is safe)
-  wheel = "shift",       -- "shift": Shift + wheel zooms, "always": the wheel zooms
   zoom_step = 10,        -- percent per wheel notch
   smooth_time = 120,     -- ms, 0 = jump
   anchor = "cursor",     -- "cursor" or "center"
@@ -92,7 +89,7 @@ local OFF = {
   UW = 0x80, UH = 0x84, UBASE = 0x88, UMASK = 0x8C, UROUND = 0x90, UALPHA = 0x94, UA31 = 0x98,
   UCACHED = 0x9C, ULA = 0xA0, ULB = 0xA4, UDY = 0xA8, UWY = 0xAC, UWYC = 0xB0,
   LL = 0xB4, LT = 0xB8, LR = 0xBC, LB = 0xC0,
-  LASTFLAG = 0xC4, WHEELMODE = 0xC8, INMAP = 0xCC,
+  LASTFLAG = 0xC4,
   LABELSTR = 0xD0, CLIPADD = 0xF0, CLEARDW = 0xF4,
 }
 local DATA_SIZE = 0x100
@@ -107,11 +104,11 @@ local VP_MOUSE_IN_MAP, VP_X, VP_Y, VP_ZOOMED_OUT = 0x00, 0x78, 0x7C, 0x90
 ---------------------------------------------------------------------------------------
 
 local function fail(msg)
-  error("smooth-zoom: " .. msg)
+  error(msg, 0)
 end
 
 local function scan(name)
-  local ok, address = pcall(core.scanForAOB, AOB[name])
+  local ok, address = pcall(core.AOBScan, AOB[name])
   if not ok or address == nil or address == 0 then fail("could not find " .. name) end
   return address
 end
@@ -199,6 +196,7 @@ local lastNow = nil
 local animating = false
 local hideAt = 0
 local resetup, mapsize, textWidth
+local zoomLive = false         -- the zoom actions act once every patch is in
 
 local function mapArea()
   local w = s32(A.resx)
@@ -459,9 +457,6 @@ local function readSettings(config)
   local whole = config.whole_map
   if whole == nil then whole = DEFAULTS.whole_map end
   settings.wholeMap = (whole == true or whole == "true")
-  local wheel = config.wheel
-  if wheel ~= "shift" and wheel ~= "always" then wheel = DEFAULTS.wheel end
-  settings.wheel = wheel
 end
 
 local function findBoxReads(fn, box, what)
@@ -479,7 +474,37 @@ local function findBoxReads(fn, box, what)
   return found
 end
 
-function M:enable(config)
+-- Zoom in and out as Custom Hotkeys actions, on the map and in the map editor. One wheel notch
+-- adds +-120 to the wheel count the next frame steps.
+local ZOOM_ACTIONS = {
+  { id = "in", kind = "world", wheel = "up", delta = 120 },
+  { id = "out", kind = "world", wheel = "down", delta = -120 },
+  { id = "editor-in", kind = "editor", wheel = "up", delta = 120 },
+  { id = "editor-out", kind = "editor", wheel = "down", delta = -120 },
+}
+
+local function registerZoom()
+  local hotkeys = modules["custom-hotkeys"]
+  if not hotkeys or type(hotkeys.registerAction) ~= "function" then fail("Custom Hotkeys is not active") end
+  local labels = require("action_labels")
+  for _, action in ipairs(ZOOM_ACTIONS) do
+    local delta = action.delta
+    local ok, result = pcall(hotkeys.registerAction, hotkeys, {
+      id = "ext.smooth-zoom." .. action.id, label = labels[action.id], category = labels.category,
+      context = { kind = action.kind }, default = { wheel = action.wheel, mods = 0 },
+      callback = function()
+        if not zoomLive then return false end
+        w32(D + OFF.WHEEL, s32(D + OFF.WHEEL) + delta)
+        return true
+      end,
+    })
+    if not ok or result ~= true then
+      fail("Custom Hotkeys declined the zoom actions: " .. tostring(result))
+    end
+  end
+end
+
+local function install(config)
   readSettings(config)
 
   -- find everything first; nothing is patched before all of it was found
@@ -491,11 +516,10 @@ function M:enable(config)
   local scroll = scan("scroll")
   local resetupFn = scan("resetup")
   local mapsizeFn = scan("mapsize")
-  local wheel = scan("wheel")
   local sel1, sel2, sel3, hit = scan("sel1"), scan("sel2"), scan("sel3"), scan("hit")
   local text, box, res = scan("text"), scan("box"), scan("res")
   local modal, minimap, momp = scan("modal"), scan("minimap"), scan("momp")
-  local ctw, time, async = scan("ctw"), scan("time"), scan("async")
+  local ctw, time = scan("ctw"), scan("time")
   local rows, orient = scan("rows"), scan("orient")
 
   A.vp = u32(frame + 26)
@@ -520,10 +544,8 @@ function M:enable(config)
   A.pentarget = u32(box + 25)
   A.boxfn = callTarget(box + 33)
   A.timeget = u32(time + 4)
-  A.getasync = u32(async + 4)
   A.orient = u32(orient + 1)
   A.mapsize = u32(mapsizeFn + 7)
-  A.wheeloff = u32(wheel + 8)
 
   -- the pieces have to agree with each other
   if u32(frame + 60) ~= A.vp then fail("two different views in the frame code") end
@@ -534,8 +556,6 @@ function M:enable(config)
     fail("the wall cost bubble does not read the mouse")
   end
   if A.sc2c + 4 ~= A.sc30 or A.sc30 + 4 ~= A.sc34 then fail("the scroll speeds are not where expected") end
-  if scroll < setup or scroll > setup + 0x1200 then fail("the scroll speeds are not in setupViewport") end
-  if A.wheeloff ~= 0x1F8 then fail("the wheel field moved") end
   -- updateBuildingPreviewPosition starts 0xE7 before the hook with the stack this hook expects
   expect(ubpp + 10 - 0xE7, { 0x83, 0xEC, 0x28, 0x53, 0x55, 0x8B, 0x6C, 0x24, 0x38, 0x56, 0x8B, 0xF1 },
     "updateBuildingPreviewPosition")
@@ -568,7 +588,6 @@ function M:enable(config)
   local buf = core.allocate(LINE * 4 * 4, true)
   local COLOFF, COLW, LINE0, LINE1 = buf, buf + LINE * 4, buf + LINE * 8, buf + LINE * 12
   w32(D + OFF.SMOOTH, settings.smooth and 1 or 0)
-  w32(D + OFF.WHEELMODE, settings.wheel == "always" and 1 or 0)
   setFactor(1)
   -- the game's values until the first setupViewport call
   local vpVals = { 0x88, 0x8C, 0xAC, 0xB0, 0xA4, 0xA8 }
@@ -587,8 +606,7 @@ function M:enable(config)
     D_UCACHED = D + OFF.UCACHED, D_ULA = D + OFF.ULA, D_ULB = D + OFF.ULB, D_UDY = D + OFF.UDY,
     D_UWY = D + OFF.UWY, D_UWYC = D + OFF.UWYC,
     D_LL = D + OFF.LL, D_LT = D + OFF.LT, D_LR = D + OFF.LR, D_LB = D + OFF.LB,
-    D_LABELSTR = D + OFF.LABELSTR, D_LASTFLAG = D + OFF.LASTFLAG, D_WHEELMODE = D + OFF.WHEELMODE,
-    D_INMAP = D + OFF.INMAP, GETASYNC = A.getasync, VPMOUSE = A.vp + VP_MOUSE_IN_MAP,
+    D_LABELSTR = D + OFF.LABELSTR, D_LASTFLAG = D + OFF.LASTFLAG,
     D_CLIPADD = D + OFF.CLIPADD, D_CLEARDW = D + OFF.CLEARDW, ORIENT = A.orient,
     CLIPFN = clipFn, ROWSBACK = rows + 10,
     COLOFF = COLOFF, COLW = COLW, LINE0 = LINE0, LINE1 = LINE1,
@@ -596,7 +614,7 @@ function M:enable(config)
     RESX = A.resx, RESY = A.resy, HUDFLAG = A.hudflag, SURFPTR = A.surfptr,
     CAMX = A.camx, CAMY = A.camy, COLORMODE = A.colormode, VPZOOM = A.vp + VP_ZOOMED_OUT,
     SC2C = A.sc2c, SC30 = A.sc30, SC34 = A.sc34,
-    RECTL = A.rectl, RECTT = A.rectt, WHEELOFF = A.wheeloff,
+    RECTL = A.rectl, RECTT = A.rectt,
     MODAL = A.modal, MMSTATE = A.mmstate,
     PENTARGET = A.pentarget, PENCIL = A.pencil, BOXFN = A.boxfn,
     TEXTTARGET = A.texttarget, TEXTMGR = A.textmgr, TEXTFN = A.textfn,
@@ -615,7 +633,6 @@ function M:enable(config)
   local ucallStub = assemble(templates.ucall, values, "ucall")
   local setupStub = assemble(templates.setup, values, "setup")
   local ubppStub = assemble(templates.ubpp, values, "ubpp")
-  local wheelStub = assemble(templates.wheel, values, "wheel")
   local labelStub = assemble(templates.label, values, "label")
   local clipStub = assemble(templates.clip, values, "clip")
   local rowsStub = assemble(templates.rows, values, "rows")
@@ -643,6 +660,8 @@ function M:enable(config)
     return registers
   end, pad, 5)
 
+  registerZoom()
+
   -- patch
   writeCall(frame + 36, preStub)
   writeCall(frame + 41, rdeStub)
@@ -655,7 +674,6 @@ function M:enable(config)
   writeOperand(walltip + 40, D + OFF.SMY)
   writeJump(ubpp + 10, ubppStub, 10)
   writeJump(setup, setupStub, 8)
-  writeJump(wheel, wheelStub, 5)
   local function redirect(reads, fn, size, dst)
     for _, r in ipairs(reads) do
       if r.at >= fn + size then writeOperand(r.at, dst + r.k) end
@@ -677,9 +695,15 @@ function M:enable(config)
   updateLabel(false)
   w32(D + OFF.LABELON, settings.label == "always" and 1 or 0)
   w32(D + OFF.NEEDSTEP, 0)
-  log(INFO, string.format("smooth-zoom: on, %d to %d percent, %d percent per notch, %s",
+  zoomLive = true
+  log(INFO, string.format("smooth-zoom: on, %d to %d percent, %d percent per notch",
     math.floor(settings.minZoom * 100 + 0.5), math.floor(settings.maxZoom * 100 + 0.5),
-    math.floor((settings.stepFactor - 1) * 100 + 0.5), settings.wheel == "always" and "wheel" or "Shift + wheel"))
+    math.floor((settings.stepFactor - 1) * 100 + 0.5)))
+end
+
+function M:enable(config)
+  local ok, err = pcall(install, config)
+  if not ok then log(ERROR, "Smooth Zoom is off: " .. (tostring(err):gsub("%%", " percent"))) end
 end
 
 function M:disable(config)

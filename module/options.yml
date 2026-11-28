@@ -36,16 +36,6 @@ options:
     display: Switch
     contents:
       value: true
-  - url: smooth-zoom.wheel
-    name: smooth-zoom-wheel
-    text: '{{wheel}}'
-    tooltip: '{{wheel_tooltip}}'
-    display: Choice
-    contents:
-      value: shift
-      choices:
-      - { name: shift, text: '{{wheel_shift}}' }
-      - { name: always, text: '{{wheel_always}}' }
   - url: smooth-zoom.zoom_step
     name: smooth-zoom-zoom-step
     text: '{{zoom_step}}'

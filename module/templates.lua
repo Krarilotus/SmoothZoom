@@ -600,37 +600,6 @@ T.ubpp = [[
   jmp UB_BACK
 ]]
 
--- The game's wheel handler. Over the map in a game (no dialog open), with Shift held (or always,
--- in "wheel" mode) the wheel goes to the zoom and the game gets no wheel at all, so its
--- "wheel jumps to the keeps" (ViewToKeeps) does not fire. Otherwise the game gets it as before.
-T.wheel = [[
-  movsx eax, word [esp+4]
-  cmp dword [D_INMAP], 0
-  je wh_pass
-  cmp dword [VPMOUSE], 0
-  je wh_pass
-  cmp dword [MODAL], 0
-  jne wh_pass
-  cmp dword [D_WHEELMODE], 0
-  jne wh_take
-  push eax
-  push ecx
-  push 0x10
-  call dword [GETASYNC]
-  test ax, 0x8000
-  pop ecx
-  pop eax
-  jz wh_pass
-wh_take:
-  add [D_WHEEL], eax
-  mov word [ecx+WHEELOFF], 0
-  ret 4
-wh_pass:
-  mov ax, [esp+4]
-  mov [ecx+WHEELOFF], ax
-  ret 4
-]]
-
 -- esi = a box of four dwords (left, top, right, bottom) in the game's own map coordinates
 -- for 100 %, edi = where the same box goes for the magnified picture.
 T.calcbox = [[
@@ -696,7 +665,6 @@ RELOC
 T.label = [[
   call MOMPFN
   mov eax, [D_MAPFRAME]
-  mov [D_INMAP], eax
   test eax, eax
   je lb_ret
   mov dword [D_MAPFRAME], 0
