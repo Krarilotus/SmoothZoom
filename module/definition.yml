@@ -4,6 +4,6 @@ type: module
 version: 1.0.3
 author: Monsterfish
 dependencies:
-  custom-hotkeys: ^0.3.1
+  custom-hotkeys: ^0.3.2
 meta:
   version: 1.0.3

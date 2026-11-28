@@ -494,17 +494,13 @@ local function registerZoom()
       context = { kind = action.kind, view = action.kind == "world" or nil },
       default = { wheel = action.wheel, mods = 0 },
       callback = function()
-        if not zoomLive then return false end
+        -- "pass" leaves a notch outside the map to the game.
+        if not zoomLive or not canZoom() then return "pass" end
         w32(D + OFF.WHEEL, s32(D + OFF.WHEEL) + delta)
         return true
       end,
     }
     local ok, result = pcall(hotkeys.registerAction, hotkeys, spec)
-    -- Older Custom Hotkeys rejects the view field before registering the action.
-    if spec.context.view and not ok and tostring(result):match("action%.context%-field$") then
-      spec.context.view = nil
-      ok, result = pcall(hotkeys.registerAction, hotkeys, spec)
-    end
     if not ok or result ~= true then
       fail("Custom Hotkeys declined the zoom actions: " .. tostring(result))
     end
@@ -710,7 +706,7 @@ end
 
 function M:enable(config)
   local ok, err = pcall(install, config)
-  if not ok then log(ERROR, "Smooth Zoom is off: " .. (tostring(err):gsub("%%", " percent"))) end
+  if not ok then log(ERROR, "Smooth Zoom is off: " .. tostring(err)) end
 end
 
 function M:disable(config)
