@@ -52,28 +52,25 @@ pre_noclear:
   jmp RENDERMAP
 ]]
 
--- Replaces `call renderDisplayElements` right after the map. While magnified it is skipped
--- here and called after the picture was enlarged (T.ucall), so these screen texts stay sharp;
--- the map layers (Map Render) run here instead, on the picture before it is enlarged.
+-- Replaces `call renderDisplayElements` right after the map. The display elements are held
+-- back to T.ucall, after what other modules draw on the map and after the enlargement, so these
+-- screen texts stay sharp and on top at every zoom. The map layers (Map Render) run here, on
+-- the picture before it is enlarged.
 T.rde = [[
-  cmp dword [D_ACTIVE], 0
-  jne rde_skip
-  jmp RDE
-rde_skip:
   jmp LAYERS
 ]]
 
 -- Replaces `call updateBuildingPreviewPosition`, which comes after everything other modules
--- draw on the map in the frame hooks before it. While magnified: enlarge the picture, then
--- draw the display elements that were held back. Then the game's call goes on as before.
+-- draw on the map in the frame hooks before it. While magnified, enlarge the picture; then draw
+-- the display elements that were held back. Then the game's call goes on as before.
 T.ucall = [[
-  cmp dword [D_ACTIVE], 0
-  je uc_go
   pushad
+  cmp dword [D_ACTIVE], 0
+  je uc_draw
   call UPSCALE
+uc_draw:
   call RDE
   popad
-uc_go:
   jmp UBPPFN
 ]]
 
@@ -108,7 +105,7 @@ us_full:
   test edi, edi
   jz us_done
   mov eax, [CAMY]
-  imul eax, eax, 0x1FB0
+  imul eax, eax, PITCH
   add edi, eax
   mov eax, [CAMX]
   lea edi, [edi+eax*2]
@@ -186,7 +183,7 @@ us_both:
   call us_hpass
 us_have:
   mov edi, [D_UDY]
-  imul edi, edi, 0x1FB0
+  imul edi, edi, PITCH
   add edi, [D_UBASE]
   mov esi, [D_ULA]
   mov ebx, [D_ULB]
@@ -224,7 +221,7 @@ us_hpass:
   push edi
   push ebp
   mov esi, eax
-  imul esi, esi, 0x1FB0
+  imul esi, esi, PITCH
   add esi, [D_UBASE]
   mov edi, edx
   xor ecx, ecx
@@ -271,10 +268,10 @@ us_nrow:
   mov eax, [D_UDY]
   mul dword [D_RFIX]
   shr eax, 16
-  imul esi, eax, 0x1FB0
+  imul esi, eax, PITCH
   add esi, [D_UBASE]
   mov edi, [D_UDY]
-  imul edi, edi, 0x1FB0
+  imul edi, edi, PITCH
   add edi, [D_UBASE]
   mov ecx, [D_UW]
 us_nloop:
@@ -334,7 +331,7 @@ ds_both:
   call us_hpass
 ds_have:
   mov edi, [D_UDY]
-  imul edi, edi, 0x1FB0
+  imul edi, edi, PITCH
   add edi, [D_UBASE]
   mov esi, [D_ULA]
   mov ebx, [D_ULB]
@@ -374,10 +371,10 @@ ds_nrow:
   mov eax, [D_UDY]
   mul dword [D_RFIX]
   shr eax, 16
-  imul esi, eax, 0x1FB0
+  imul esi, eax, PITCH
   add esi, [D_UBASE]
   mov edi, [D_UDY]
-  imul edi, edi, 0x1FB0
+  imul edi, edi, PITCH
   add edi, [D_UBASE]
   xor ecx, ecx
 ds_nloop:

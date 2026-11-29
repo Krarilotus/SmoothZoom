@@ -6,8 +6,9 @@ the mouse wheel, towards the mouse - in up to 400 %, out until the whole map is 
 
 ## Install
 
-Download the zip from the latest release, then in the UCP3 GUI use **Install extension** (or drag
-the zip onto the window), press **F5** and enable **Smooth Zoom**.
+Needs framework 3.0.8, Custom Hotkeys and Map Render. Download the zip from the latest release,
+then in the UCP3 GUI use **Install extension** (or drag the zip onto the window), install Map
+Render the same way if it is missing, press **F5** and enable **Smooth Zoom**.
 
 ## What is in here
 

@@ -220,7 +220,7 @@ local function setFactor(m)
     local _, h = mapArea()
     local rows = math.floor(h / m) + 2 + 96
     if rows > 2076 then rows = 2076 end
-    clear = math.floor(rows * 0x1FB0 / 4)
+    clear = math.floor(rows * A.view.pitch / 4)
   end
   w32(D + OFF.CLEARDW, clear)
 end
@@ -502,8 +502,7 @@ local function install(config)
   readSettings(config)
 
   -- find everything first; nothing is patched before all of it was found
-  -- the map picture's binding (Map Render); hover is renderMap's marker pixel code
-  A.view = modules["map-render"]:binding()
+  -- hover is renderMap's marker pixel code (Map Render)
   local frame = scan("frame")
   local hover = A.view.marker
   local walltip = scan("walltip")
@@ -609,6 +608,7 @@ local function install(config)
     TIMEGET = A.timeget, MOUSEX = A.mousex, MOUSEY = A.mousey,
     RESX = A.resx, RESY = A.resy, HUDFLAG = A.hudflag, SURFPTR = A.surfptr,
     CAMX = A.camx, CAMY = A.camy, COLORMODE = A.colormode, VPZOOM = A.vp + VP_ZOOMED_OUT,
+    PITCH = A.view.pitch,
     SC2C = A.sc2c, SC30 = A.sc30, SC34 = A.sc34,
     RECTL = A.rectl, RECTT = A.rectt,
     MODAL = A.modal, MMSTATE = A.mmstate,
@@ -700,6 +700,13 @@ local function install(config)
 end
 
 function M:enable(config)
+  -- the map picture's binding; Map Render reports why it is missing
+  local bound, view = pcall(function() return modules["map-render"]:binding() end)
+  if not bound then
+    log(WARNING, "Smooth Zoom is off: Map Render's map picture binding is unavailable")
+    return
+  end
+  A.view = view
   local ok, err = pcall(install, config)
   if not ok then log(ERROR, "Smooth Zoom is off: " .. tostring(err)) end
 end
