@@ -53,13 +53,14 @@ pre_noclear:
 ]]
 
 -- Replaces `call renderDisplayElements` right after the map. While magnified it is skipped
--- here and called after the picture was enlarged (T.ucall), so these screen texts stay sharp.
+-- here and called after the picture was enlarged (T.ucall), so these screen texts stay sharp;
+-- the map layers (Map Render) run here instead, on the picture before it is enlarged.
 T.rde = [[
   cmp dword [D_ACTIVE], 0
   jne rde_skip
   jmp RDE
 rde_skip:
-  ret
+  jmp LAYERS
 ]]
 
 -- Replaces `call updateBuildingPreviewPosition`, which comes after everything other modules

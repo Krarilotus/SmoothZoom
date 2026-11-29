@@ -34,9 +34,6 @@ local AOB = {
   -- detour) / push eax / push ecx / mov ecx,viewport / call updateBuildingPreviewPosition
   frame = "83 3D ? ? ? ? 10 C7 05 ? ? ? ? 02 00 00 00 75 06 89 2D ? ? ? ? B9 ? ? ? ? 89 2D ? ? ? ? "
     .. "E8 ? ? ? ? E8 ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? 50 51 B9 ? ? ? ? E8",
-  -- renderMap: the marker pixel under the mouse (surface, camera x + mouse x, camera y + mouse y)
-  hover = "8B 0D ? ? ? ? 8B 93 80 00 00 00 89 4B 74 03 15 ? ? ? ? 8B 8B 84 00 00 00 03 D2 01 53 74 "
-    .. "03 0D ? ? ? ?",
   -- renderMap's tail: the wall cost bubble at the mouse, zoomed in and zoomed out
   walltip = "39 AB 90 00 00 00 75 1E 8B BB 80 00 00 00 03 3D ? ? ? ? 8B B3 84 00 00 00 03 35 ? ? ? ? "
     .. "8B C7 8B CE EB 2A 8B 2D ? ? ? ? 8B B3 84 00 00 00 8B BB 80 00 00 00 8B 15 ? ? ? ?",
@@ -54,14 +51,12 @@ local AOB = {
   text = "8D 71 04 56 8D 78 1C 57 6A 7B 6A 2E B9 ? ? ? ? 89 2D ? ? ? ? E8 ? ? ? ? 55 55 6A 12 55 68 "
     .. "? ? ? ? 55 83 C6 03 56 83 C7 20 57 68 ? ? ? ? B9 ? ? ? ? C7 05 ? ? ? ? 01 00 00 00 E8",
   box = "6A 1A 68 CC 02 00 00 68 D8 0F 00 00 68 CC 02 00 00 55 B9 ? ? ? ? C7 05 ? ? ? ? 01 00 00 00 E8",
-  res = "83 EC 20 A1 ? ? ? ? 8B 15 ? ? ? ? 89 04 24 03 C2 56 8B F1 8B 0D ? ? ? ? 89 44 24 0C A1 ? ? ? ?",
   modal = "8B F1 8B 4E 34 8B 5E 30 03 C9 B8 56 55 55 55 F7 E9 57 8B FA C1 EF 1F 33 ED 03 FA 39 2D ? ? ? ?",
   minimap = "8D 54 24 40 52 8D 44 24 40 89 4C 24 40 89 4C 24 44 50 B9 ? ? ? ? E8",
   momp = "E8 ? ? ? ? B9 ? ? ? ? E8 ? ? ? ? B9 ? ? ? ? E8 ? ? ? ? 53 B9 ? ? ? ? E8 ? ? ? ? B9 ? ? ? ? "
     .. "E8 ? ? ? ? 39 1D",
   ctw = "56 8B 74 24 08 85 F6 75 06 33 C0 5E C2 08 00 8B C6 57 8D 78 01 8A 10 83 C0 01 84 D2 75 F7 "
     .. "2B C7 50 8B 44 24 14 8D 44 C0 12 56 8D 0C 81 E8",
-  time = "51 56 FF 15 ? ? ? ? 8B 35 ? ? ? ? 33 C9 3B F1",
   -- renderMap, the first table index: lea edx,[eax+esi-2] / mov ecx,ebx / mov [esp+0x40],edx /
   -- call resetBatchedRender / mov eax,[ebx+edx*4+table]
   rows = "8D 54 30 FE 8B CB 89 54 24 40 E8 ? ? ? ? 8B 84 93 E8 E5 04 00",
@@ -198,12 +193,7 @@ local hideAt = 0
 local resetup, mapsize, textWidth, drawMap
 local zoomLive = false         -- the zoom actions act once every patch is in
 
-local function mapArea()
-  local w = s32(A.resx)
-  local h = s32(A.resy)
-  if s32(A.hudflag) ~= 2 then h = h - 128 end
-  return w, h
-end
+local function mapArea() return A.view.mapArea() end
 
 local function zoomedOut() return u32(A.vp + VP_ZOOMED_OUT) ~= 0 end
 
@@ -223,6 +213,7 @@ local function setFactor(m)
   end
   w32(D + OFF.RFIX, r)
   w32(D + OFF.MFIX, mf)
+  w32(A.view.scale, r)
   -- a bigger picture is drawn on a cleared surface (rows the game leaves out stay black)
   local clear = 0
   if m < 1 then
@@ -511,8 +502,10 @@ local function install(config)
   readSettings(config)
 
   -- find everything first; nothing is patched before all of it was found
+  -- the map picture's binding (Map Render); hover is renderMap's marker pixel code
+  A.view = modules["map-render"]:binding()
   local frame = scan("frame")
-  local hover = scan("hover")
+  local hover = A.view.marker
   local walltip = scan("walltip")
   local ubpp = scan("ubpp")
   local setup = scan("setup")
@@ -520,21 +513,21 @@ local function install(config)
   local resetupFn = scan("resetup")
   local mapsizeFn = scan("mapsize")
   local sel1, sel2, sel3, hit = scan("sel1"), scan("sel2"), scan("sel3"), scan("hit")
-  local text, box, res = scan("text"), scan("box"), scan("res")
+  local text, box = scan("text"), scan("box")
   local modal, minimap, momp = scan("modal"), scan("minimap"), scan("momp")
-  local ctw, time = scan("ctw"), scan("time")
+  local ctw = scan("ctw")
   local rows, orient = scan("rows"), scan("orient")
 
   A.vp = u32(frame + 26)
   A.hudflag = u32(frame + 9)
   A.mousex = u32(hover + 17)
   A.mousey = u32(hover + 34)
-  A.surfptr = u32(hover + 2)
-  A.camx = u32(res + 4)
-  A.resx = u32(res + 10)
-  A.camy = u32(res + 24)
-  A.resy = u32(res + 33)
-  A.colormode = A.resx + 0x1C          -- window struct +0x54 (0x565 or 0x555), resX is +0x38
+  A.surfptr = A.view.surface
+  A.camx = A.view.camX
+  A.resx = A.view.resX
+  A.camy = A.view.camY
+  A.resy = A.view.resY
+  A.colormode = A.view.colorMode
   A.rectl = u32(setup + 11)
   A.rectt = u32(setup + 17)
   A.sc30, A.sc34, A.sc2c = u32(scroll + 2), u32(scroll + 12), u32(scroll + 17)
@@ -546,14 +539,14 @@ local function install(config)
   A.pencil = u32(box + 19)
   A.pentarget = u32(box + 25)
   A.boxfn = callTarget(box + 33)
-  A.timeget = u32(time + 4)
+  A.timeget = A.view.timeGetTime
   A.orient = u32(orient + 1)
   A.mapsize = u32(mapsizeFn + 7)
 
   -- the pieces have to agree with each other
   if u32(frame + 60) ~= A.vp then fail("two different views in the frame code") end
   if A.camx ~= A.vp + 0x80 or A.camy ~= A.vp + 0x84 then fail("the camera is not where the view is") end
-  if A.surfptr ~= A.resx + 0xA0 or A.hudflag ~= A.resx + 0x98 then fail("the window struct does not line up") end
+  if A.hudflag ~= A.view.menuBar then fail("the window struct does not line up") end
   if u32(walltip + 16) ~= A.mousex or u32(walltip + 58) ~= A.mousex
     or u32(walltip + 28) ~= A.mousey or u32(walltip + 40) ~= A.mousey then
     fail("the wall cost bubble does not read the mouse")
@@ -629,6 +622,7 @@ local function install(config)
   -- lua runs only while the wheel moves or the zoom glides
   local pad = core.allocateCode({ 0x90, 0x90, 0x90, 0x90, 0x90, 0xC3 })
   values.PAD = pad
+  values.LAYERS = modules["map-render"]:layerPhase()
 
   values.UPSCALE = assemble(templates.upscale, values, "upscale")
   local preStub = assemble(templates.pre, values, "pre")
