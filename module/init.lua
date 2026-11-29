@@ -79,7 +79,7 @@ local DEFAULTS = {
 -- The shared data block (offsets).
 local OFF = {
   RFIX = 0x00, MFIX = 0x04, ACTIVE = 0x08, WHEEL = 0x0C, NEEDSTEP = 0x10, SMX = 0x14, SMY = 0x18,
-  NOW = 0x1C, MAPFRAME = 0x20, LABELON = 0x24, SMOOTH = 0x28, LABELW = 0x2C,
+  NOW = 0x1C, MAPFRAME = 0x20, LABELON = 0x24, LABELW = 0x2C,
   WB = 0x30, HB = 0x40, BASE = 0x50,
   UW = 0x80, UH = 0x84, UBASE = 0x88, UMASK = 0x8C, UROUND = 0x90, UALPHA = 0x94, UA31 = 0x98,
   UCACHED = 0x9C, ULA = 0xA0, ULB = 0xA4, UDY = 0xA8, UWY = 0xAC, UWYC = 0xB0,
@@ -198,7 +198,8 @@ local function mapArea() return A.view.mapArea() end
 local function zoomedOut() return u32(A.vp + VP_ZOOMED_OUT) ~= 0 end
 
 -- m > 1 enlarges a smaller picture, m < 1 (only in the zoomed-out view) shrinks a bigger one.
-local function setFactor(m)
+-- zoom is the scale on the screen (the game's zoom level times m).
+local function setFactor(m, zoom)
   local r, mf = 0x10000, 0x10000
   if m > 1 then
     r = math.floor(65536 / m)
@@ -214,6 +215,7 @@ local function setFactor(m)
   w32(D + OFF.RFIX, r)
   w32(D + OFF.MFIX, mf)
   w32(A.view.scale, r)
+  w32(A.view.zoom, math.floor(zoom * 65536 + 0.5))
   -- a bigger picture is drawn on a cleared surface (rows the game leaves out stay black)
   local clear = 0
   if m < 1 then
@@ -290,7 +292,7 @@ local function apply(s)
   if m < 1 and flag == 0 then m = 1 end
   local vx, vy = s32(A.vp + VP_X), s32(A.vp + VP_Y)
   local old = curS
-  setFactor(m)
+  setFactor(m, base * m)
   resetup(A.vp, flag)
   -- The map point at the top-left of the screen is the camera + 150 / + 16 in the normal view
   -- and the camera + 300 / + 32 in the zoomed-out view (its picture is drawn at half size from
@@ -403,7 +405,7 @@ local function safeStep()
     w32(D + OFF.NEEDSTEP, 0)
     w32(D + OFF.WHEEL, 0)
     mag, animating = 1.0, false
-    setFactor(1)
+    setFactor(1, zoomedOut() and 0.5 or 1)
     pcall(resetup, A.vp, u32(A.vp + VP_ZOOMED_OUT))
     local flag = u32(A.vp + VP_ZOOMED_OUT)
     curS = (flag ~= 0) and 0.5 or 1
@@ -582,8 +584,8 @@ local function install(config)
   for o = 0, DATA_SIZE - 4, 4 do w32(D + o, 0) end
   local buf = core.allocate(LINE * 4 * 4, true)
   local COLOFF, COLW, LINE0, LINE1 = buf, buf + LINE * 4, buf + LINE * 8, buf + LINE * 12
-  w32(D + OFF.SMOOTH, settings.smooth and 1 or 0)
-  setFactor(1)
+  w32(A.view.smooth, settings.smooth and 1 or 0)
+  setFactor(1, zoomedOut() and 0.5 or 1)
   -- the game's values until the first setupViewport call
   local vpVals = { 0x88, 0x8C, 0xAC, 0xB0, 0xA4, 0xA8 }
   for i, o in ipairs(vpVals) do w32(D + OFF.BASE + 4 * (i - 1), s32(A.vp + o)) end
@@ -594,7 +596,7 @@ local function install(config)
   local values = {
     D_RFIX = D + OFF.RFIX, D_MFIX = D + OFF.MFIX, D_ACTIVE = D + OFF.ACTIVE, D_WHEEL = D + OFF.WHEEL,
     D_NEEDSTEP = D + OFF.NEEDSTEP, D_SMX = D + OFF.SMX, D_SMY = D + OFF.SMY, D_NOW = D + OFF.NOW,
-    D_MAPFRAME = D + OFF.MAPFRAME, D_LABELON = D + OFF.LABELON, D_SMOOTH = D + OFF.SMOOTH,
+    D_MAPFRAME = D + OFF.MAPFRAME, D_LABELON = D + OFF.LABELON, D_SMOOTH = A.view.smooth,
     D_LABELW = D + OFF.LABELW, D_BASE = D + OFF.BASE,
     D_UW = D + OFF.UW, D_UH = D + OFF.UH, D_UBASE = D + OFF.UBASE, D_UMASK = D + OFF.UMASK,
     D_UROUND = D + OFF.UROUND, D_UALPHA = D + OFF.UALPHA, D_UA31 = D + OFF.UA31,
@@ -736,10 +738,10 @@ function M:withGameView(zoomed, fn)
   if not zoomLive then error("Smooth Zoom is off", 0) end
   local flag = u32(A.vp + VP_ZOOMED_OUT)
   local x, y = s32(A.vp + VP_X), s32(A.vp + VP_Y)
-  setFactor(1)
+  setFactor(1, zoomed and 0.5 or 1)
   resetup(A.vp, zoomed and 1 or 0)
   local ok, result = pcall(fn)
-  setFactor(mag)
+  setFactor(mag, curS)
   resetup(A.vp, flag)
   w32(A.vp + VP_X, x)
   w32(A.vp + VP_Y, y)
