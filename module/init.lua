@@ -352,6 +352,8 @@ local function step()
     if curS == 1 then hideAt = now + 1500 end
   end
   curS = base * mag
+  -- a new view with the same magnification changes the world zoom Map Render publishes
+  if flag ~= lastFlag then setFactor(mag, curS) end
 
   zoomingOut = lowest() < 1
   if acc ~= 0 and canZoom() then
