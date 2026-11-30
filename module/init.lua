@@ -358,9 +358,11 @@ local function step()
   zoomingOut = lowest() < 1
   if acc ~= 0 and canZoom() then
     local lo, hi = range()
-    local t = target * (settings.stepFactor ^ (acc / 120))
+    -- One step per frame: a mouse that reports several notches per click zooms one step.
+    local t = target * (acc > 0 and settings.stepFactor or 1 / settings.stepFactor)
     local home = zoomingOut and 1 or base
-    if math.abs(t - home) < 0.004 * home then t = home end
+    -- A step that reaches or crosses 100 % stops there.
+    if math.abs(t - home) < 0.004 * home or (target - home) * (t - home) < 0 then t = home end
     if t < lo then t = lo end
     if t > hi then t = hi end
     if t ~= target then

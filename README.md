@@ -36,6 +36,8 @@ Render the same way if it is missing, press **F5** and enable **Smooth Zoom**.
   map editor). Custom Hotkeys keeps a handled wheel notch from the game, so its "wheel jumps to
   the keeps" does not fire. Without Custom Hotkeys the module stays off. Lua runs only while the
   zoom changes.
+- The zoom moves at most one step per frame, also for a mouse that reports several notches per
+  click, and a step that reaches or crosses 100 % stops there.
 - Below 100 % the game's zoomed-out view (Z) is used; past 50 % it draws a bigger area that is
   shrunk in place. That area is limited by the game's screen-to-tile table (no spare entries
   around the 400 x 400 map), and the row loop is stopped before it runs off the table.
