@@ -707,7 +707,7 @@ function M:enable(config)
   -- the map picture's binding; Map Render reports why it is missing
   local bound, view = pcall(function() return modules["map-render"]:binding() end)
   if not bound then
-    log(WARNING, "Smooth Zoom is off: Map Render's map picture binding is unavailable")
+    log(ERROR, "Smooth Zoom is off: Map Render's map picture binding is unavailable")
     return
   end
   A.view = view
