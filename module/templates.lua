@@ -77,9 +77,12 @@ uc_draw:
 -- Enlarges the top-left (width / zoom) x (height / zoom) of the visible map picture to the
 -- whole map area, in place on the map surface. Rows go bottom-up: every source row a result
 -- row needs lies at or above it, so nothing is read after it was overwritten (the line
--- buffers keep the two source rows in use). Smooth: bilinear in 5-bit steps on the colour
--- fields spread out in a dword (565: 0x07E0F81F, 555: 0x03E07C1F, the 1555 alpha bit is
--- taken from the nearest pixel). Sharp: the nearest pixel, right to left in each row.
+-- buffers keep the two source rows in use). Smooth: bilinear in 5-bit steps per colour field,
+-- first along each source row into a line buffer, then between the two lines; SSE2, eight
+-- pixels at a time (the last eight of a row overlap the ones before). The 1555 alpha bit is
+-- taken from the nearest pixel. Sharp: the nearest pixel, right to left in each row.
+-- UK holds 16-byte aligned constants: +0 words 0x1F, +16 words green mask, +32 red shift,
+-- +48 dwords 16, +64 dwords alpha (1 or 0), +80 words 16, +96 words alpha mask.
 T.upscale = [[
   mov ebp, [RESX]
   mov ebx, [RESY]
@@ -87,7 +90,7 @@ T.upscale = [[
   je us_full
   sub ebx, 0x80
 us_full:
-  cmp ebp, 1
+  cmp ebp, 8
   jl us_done
   cmp ebp, 4056
   jg us_done
@@ -110,17 +113,40 @@ us_full:
   mov eax, [CAMX]
   lea edi, [edi+eax*2]
   mov [D_UBASE], edi
-  mov dword [D_UMASK], 0x07E0F81F
-  mov dword [D_UROUND], 0x02008010
-  mov dword [D_UALPHA], 0
-  mov dword [D_UA31], 0
+  mov eax, 0x003F003F
+  mov ecx, 11
+  xor edx, edx
+  xor esi, esi
   cmp dword [COLORMODE], 0x565
-  je us_cols
-  mov dword [D_UMASK], 0x03E07C1F
-  mov dword [D_UROUND], 0x02004010
-  mov dword [D_UALPHA], 0x8000
-  mov dword [D_UA31], 0x80000000
-us_cols:
+  je us_k
+  mov eax, 0x001F001F
+  mov ecx, 10
+  mov edx, 1
+  mov esi, 0x80008000
+us_k:
+  movd xmm0, eax
+  pshufd xmm0, xmm0, 0
+  movdqa [UK+16], xmm0
+  movd xmm0, ecx
+  movdqa [UK+32], xmm0
+  movd xmm0, edx
+  pshufd xmm0, xmm0, 0
+  movdqa [UK+64], xmm0
+  movd xmm0, esi
+  pshufd xmm0, xmm0, 0
+  movdqa [UK+96], xmm0
+  mov eax, 0x001F001F
+  movd xmm0, eax
+  pshufd xmm0, xmm0, 0
+  movdqa [UK], xmm0
+  mov eax, 16
+  movd xmm0, eax
+  pshufd xmm0, xmm0, 0
+  movdqa [UK+48], xmm0
+  mov eax, 0x00100010
+  movd xmm0, eax
+  pshufd xmm0, xmm0, 0
+  movdqa [UK+80], xmm0
   xor ecx, ecx
   xor edx, edx
 us_colloop:
@@ -131,6 +157,11 @@ us_colloop:
   mov eax, edx
   shr eax, 11
   and eax, 31
+  mov esi, eax
+  shl esi, 16
+  neg eax
+  add eax, 32
+  or eax, esi
   mov [COLW+ecx*4], eax
   add edx, [D_RFIX]
   inc ecx
@@ -182,39 +213,14 @@ us_both:
   mov edx, [D_ULB]
   call us_hpass
 us_have:
-  mov edi, [D_UDY]
-  imul edi, edi, PITCH
-  add edi, [D_UBASE]
-  mov esi, [D_ULA]
-  mov ebx, [D_ULB]
-  xor ecx, ecx
-us_vloop:
-  mov eax, [esi+ecx*4]
-  mov edx, eax
-  and edx, [D_UA31]
-  and eax, [D_UMASK]
-  imul eax, [D_UWYC]
-  mov ebp, [ebx+ecx*4]
-  and ebp, [D_UMASK]
-  imul ebp, [D_UWY]
-  add eax, ebp
-  add eax, [D_UROUND]
-  shr eax, 5
-  and eax, [D_UMASK]
-  mov ebp, eax
-  shr ebp, 16
-  or eax, ebp
-  shr edx, 16
-  or eax, edx
-  mov [edi+ecx*2], ax
-  inc ecx
-  cmp ecx, [D_UW]
-  jb us_vloop
+  call us_vpass
   dec dword [D_UDY]
   jns us_row
 us_done:
   ret
 
+; eax = source row, edx = line buffer: per colour field (a * (32 - w) + b * w + 16) >> 5 of the
+; two source pixels of each column, as 16-bit pixels.
 us_hpass:
   push ebx
   push esi
@@ -224,40 +230,162 @@ us_hpass:
   imul esi, esi, PITCH
   add esi, [D_UBASE]
   mov edi, edx
+  mov ebp, [D_UW]
+  sub ebp, 8
   xor ecx, ecx
 us_hloop:
+  cmp ecx, ebp
+  jbe us_hgo
+  mov ecx, ebp
+us_hgo:
   mov ebx, [COLOFF+ecx*4]
-  movzx eax, word [esi+ebx]
-  movzx edx, word [esi+ebx+2]
-  mov ebp, eax
-  and ebp, [D_UALPHA]
-  shl ebp, 16
-  mov ebx, eax
-  shl ebx, 16
-  or eax, ebx
-  and eax, [D_UMASK]
-  mov ebx, edx
-  shl ebx, 16
-  or edx, ebx
-  and edx, [D_UMASK]
-  mov ebx, [COLW+ecx*4]
-  imul edx, ebx
-  neg ebx
-  add ebx, 32
-  imul eax, ebx
-  add eax, edx
-  add eax, [D_UROUND]
-  shr eax, 5
-  and eax, [D_UMASK]
-  or eax, ebp
-  mov [edi+ecx*4], eax
-  inc ecx
+  movd xmm0, [esi+ebx]
+  mov ebx, [COLOFF+ecx*4+4]
+  movd xmm1, [esi+ebx]
+  punpckldq xmm0, xmm1
+  mov ebx, [COLOFF+ecx*4+8]
+  movd xmm1, [esi+ebx]
+  mov ebx, [COLOFF+ecx*4+12]
+  movd xmm2, [esi+ebx]
+  punpckldq xmm1, xmm2
+  punpcklqdq xmm0, xmm1
+  mov ebx, [COLOFF+ecx*4+16]
+  movd xmm1, [esi+ebx]
+  mov ebx, [COLOFF+ecx*4+20]
+  movd xmm2, [esi+ebx]
+  punpckldq xmm1, xmm2
+  mov ebx, [COLOFF+ecx*4+24]
+  movd xmm2, [esi+ebx]
+  mov ebx, [COLOFF+ecx*4+28]
+  movd xmm3, [esi+ebx]
+  punpckldq xmm2, xmm3
+  punpcklqdq xmm1, xmm2
+  movdqu xmm2, [COLW+ecx*4]
+  movdqu xmm3, [COLW+ecx*4+16]
+  movdqa xmm4, xmm0
+  pand xmm4, [UK]
+  pmaddwd xmm4, xmm2
+  movdqa xmm5, xmm1
+  pand xmm5, [UK]
+  pmaddwd xmm5, xmm3
+  paddd xmm4, [UK+48]
+  paddd xmm5, [UK+48]
+  psrld xmm4, 5
+  psrld xmm5, 5
+  packssdw xmm4, xmm5
+  movdqa xmm7, xmm4
+  movdqa xmm4, xmm0
+  psrlw xmm4, 5
+  pand xmm4, [UK+16]
+  pmaddwd xmm4, xmm2
+  movdqa xmm5, xmm1
+  psrlw xmm5, 5
+  pand xmm5, [UK+16]
+  pmaddwd xmm5, xmm3
+  paddd xmm4, [UK+48]
+  paddd xmm5, [UK+48]
+  psrld xmm4, 5
+  psrld xmm5, 5
+  packssdw xmm4, xmm5
+  psllw xmm4, 5
+  por xmm7, xmm4
+  movdqa xmm4, xmm0
+  psrlw xmm4, [UK+32]
+  pand xmm4, [UK]
+  pmaddwd xmm4, xmm2
+  movdqa xmm5, xmm1
+  psrlw xmm5, [UK+32]
+  pand xmm5, [UK]
+  pmaddwd xmm5, xmm3
+  paddd xmm4, [UK+48]
+  paddd xmm5, [UK+48]
+  psrld xmm4, 5
+  psrld xmm5, 5
+  packssdw xmm4, xmm5
+  psllw xmm4, [UK+32]
+  por xmm7, xmm4
+  psrld xmm0, 15
+  pand xmm0, [UK+64]
+  psrld xmm1, 15
+  pand xmm1, [UK+64]
+  packssdw xmm0, xmm1
+  psllw xmm0, 15
+  por xmm7, xmm0
+  movdqu [edi+ecx*2], xmm7
+  add ecx, 8
   cmp ecx, [D_UW]
   jb us_hloop
   pop ebp
   pop edi
   pop esi
   pop ebx
+  ret
+
+; result row D_UDY: per colour field (a * (32 - wy) + b * wy + 16) >> 5 of the two lines
+us_vpass:
+  mov edi, [D_UDY]
+  imul edi, edi, PITCH
+  add edi, [D_UBASE]
+  mov esi, [D_ULA]
+  mov ebx, [D_ULB]
+  movd xmm6, [D_UWY]
+  pshuflw xmm6, xmm6, 0
+  punpcklqdq xmm6, xmm6
+  movd xmm5, [D_UWYC]
+  pshuflw xmm5, xmm5, 0
+  punpcklqdq xmm5, xmm5
+  mov edx, [D_UW]
+  sub edx, 8
+  xor ecx, ecx
+us_vloop:
+  cmp ecx, edx
+  jbe us_vgo
+  mov ecx, edx
+us_vgo:
+  movdqu xmm0, [esi+ecx*2]
+  movdqu xmm1, [ebx+ecx*2]
+  movdqa xmm2, xmm0
+  pand xmm2, [UK]
+  pmullw xmm2, xmm5
+  movdqa xmm3, xmm1
+  pand xmm3, [UK]
+  pmullw xmm3, xmm6
+  paddw xmm2, xmm3
+  paddw xmm2, [UK+80]
+  psrlw xmm2, 5
+  movdqa xmm7, xmm2
+  movdqa xmm2, xmm0
+  psrlw xmm2, 5
+  pand xmm2, [UK+16]
+  pmullw xmm2, xmm5
+  movdqa xmm3, xmm1
+  psrlw xmm3, 5
+  pand xmm3, [UK+16]
+  pmullw xmm3, xmm6
+  paddw xmm2, xmm3
+  paddw xmm2, [UK+80]
+  psrlw xmm2, 5
+  psllw xmm2, 5
+  por xmm7, xmm2
+  movdqa xmm2, xmm0
+  psrlw xmm2, [UK+32]
+  pand xmm2, [UK]
+  pmullw xmm2, xmm5
+  movdqa xmm3, xmm1
+  psrlw xmm3, [UK+32]
+  pand xmm3, [UK]
+  pmullw xmm3, xmm6
+  paddw xmm2, xmm3
+  paddw xmm2, [UK+80]
+  psrlw xmm2, 5
+  psllw xmm2, [UK+32]
+  por xmm7, xmm2
+  pand xmm0, [UK+96]
+  por xmm7, xmm0
+  movdqu [edi+ecx*2], xmm7
+  add ecx, 8
+  cmp ecx, [D_UW]
+  jb us_vloop
   ret
 
 us_near:
@@ -330,34 +458,7 @@ ds_both:
   mov edx, [D_ULB]
   call us_hpass
 ds_have:
-  mov edi, [D_UDY]
-  imul edi, edi, PITCH
-  add edi, [D_UBASE]
-  mov esi, [D_ULA]
-  mov ebx, [D_ULB]
-  xor ecx, ecx
-ds_vloop:
-  mov eax, [esi+ecx*4]
-  mov edx, eax
-  and edx, [D_UA31]
-  and eax, [D_UMASK]
-  imul eax, [D_UWYC]
-  mov ebp, [ebx+ecx*4]
-  and ebp, [D_UMASK]
-  imul ebp, [D_UWY]
-  add eax, ebp
-  add eax, [D_UROUND]
-  shr eax, 5
-  and eax, [D_UMASK]
-  mov ebp, eax
-  shr ebp, 16
-  or eax, ebp
-  shr edx, 16
-  or eax, edx
-  mov [edi+ecx*2], ax
-  inc ecx
-  cmp ecx, [D_UW]
-  jb ds_vloop
+  call us_vpass
   mov eax, [D_UDY]
   inc eax
   mov [D_UDY], eax

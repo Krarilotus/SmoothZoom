@@ -26,9 +26,9 @@ Render the same way if it is missing, press **F5** and enable **Smooth Zoom**.
   shrunk to width / zoom x height / zoom. `resetupViewport` keeps the middle; the module then
   moves the camera so the point under the mouse stays put.
 - After the map and every other module's map overlays are drawn, the smaller picture is enlarged
-  in place on the map surface (bilinear on spread 565/555 colour fields, bottom-up so no source
-  row is overwritten before it is read; or nearest pixel). The game's own copy to the screen is
-  unchanged.
+  in place on the map surface (bilinear per 565/555 colour field, eight pixels at a time with
+  SSE2, bottom-up so no source row is overwritten before it is read; or nearest pixel). The
+  game's own copy to the screen is unchanged.
 - Mouse-to-map conversions get the mouse divided by the zoom: the hover marker pixel, the tile
   under the mouse (`updateBuildingPreviewPosition`), the wall cost bubble, the drag box and the
   click box. Screen texts (`renderDisplayElements`) are drawn after the enlarging.

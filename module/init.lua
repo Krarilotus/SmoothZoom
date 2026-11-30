@@ -81,7 +81,7 @@ local OFF = {
   RFIX = 0x00, MFIX = 0x04, ACTIVE = 0x08, WHEEL = 0x0C, NEEDSTEP = 0x10, SMX = 0x14, SMY = 0x18,
   NOW = 0x1C, MAPFRAME = 0x20, LABELON = 0x24, LABELW = 0x2C,
   WB = 0x30, HB = 0x40, BASE = 0x50,
-  UW = 0x80, UH = 0x84, UBASE = 0x88, UMASK = 0x8C, UROUND = 0x90, UALPHA = 0x94, UA31 = 0x98,
+  UW = 0x80, UH = 0x84, UBASE = 0x88,
   UCACHED = 0x9C, ULA = 0xA0, ULB = 0xA4, UDY = 0xA8, UWY = 0xAC, UWYC = 0xB0,
   LL = 0xB4, LT = 0xB8, LR = 0xBC, LB = 0xC0,
   LASTFLAG = 0xC4,
@@ -587,8 +587,10 @@ local function install(config)
   -- memory
   D = core.allocate(DATA_SIZE, true)
   for o = 0, DATA_SIZE - 4, 4 do w32(D + o, 0) end
-  local buf = core.allocate(LINE * 4 * 4, true)
+  -- SSE2 memory operands need 16-byte alignment
+  local buf = (core.allocate(LINE * 4 * 4 + 7 * 16 + 15, true) + 15) & ~15
   local COLOFF, COLW, LINE0, LINE1 = buf, buf + LINE * 4, buf + LINE * 8, buf + LINE * 12
+  local UK = buf + LINE * 16
   w32(A.view.smooth, settings.smooth and 1 or 0)
   setFactor(1, zoomedOut() and 0.5 or 1)
   -- the game's values until the first setupViewport call
@@ -603,15 +605,14 @@ local function install(config)
     D_NEEDSTEP = D + OFF.NEEDSTEP, D_SMX = D + OFF.SMX, D_SMY = D + OFF.SMY, D_NOW = D + OFF.NOW,
     D_MAPFRAME = D + OFF.MAPFRAME, D_LABELON = D + OFF.LABELON, D_SMOOTH = A.view.smooth,
     D_LABELW = D + OFF.LABELW, D_BASE = D + OFF.BASE,
-    D_UW = D + OFF.UW, D_UH = D + OFF.UH, D_UBASE = D + OFF.UBASE, D_UMASK = D + OFF.UMASK,
-    D_UROUND = D + OFF.UROUND, D_UALPHA = D + OFF.UALPHA, D_UA31 = D + OFF.UA31,
+    D_UW = D + OFF.UW, D_UH = D + OFF.UH, D_UBASE = D + OFF.UBASE,
     D_UCACHED = D + OFF.UCACHED, D_ULA = D + OFF.ULA, D_ULB = D + OFF.ULB, D_UDY = D + OFF.UDY,
     D_UWY = D + OFF.UWY, D_UWYC = D + OFF.UWYC,
     D_LL = D + OFF.LL, D_LT = D + OFF.LT, D_LR = D + OFF.LR, D_LB = D + OFF.LB,
     D_LABELSTR = D + OFF.LABELSTR, D_LASTFLAG = D + OFF.LASTFLAG,
     D_CLIPADD = D + OFF.CLIPADD, D_CLEARDW = D + OFF.CLEARDW, ORIENT = A.orient,
     CLIPFN = clipFn, ROWSBACK = rows + 10,
-    COLOFF = COLOFF, COLW = COLW, LINE0 = LINE0, LINE1 = LINE1,
+    COLOFF = COLOFF, COLW = COLW, LINE0 = LINE0, LINE1 = LINE1, UK = UK,
     TIMEGET = A.timeget, MOUSEX = A.mousex, MOUSEY = A.mousey,
     RESX = A.resx, RESY = A.resy, HUDFLAG = A.hudflag, SURFPTR = A.surfptr,
     CAMX = A.camx, CAMY = A.camy, COLORMODE = A.colormode, VPZOOM = A.vp + VP_ZOOMED_OUT,
