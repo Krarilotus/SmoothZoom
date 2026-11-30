@@ -80,7 +80,7 @@ uc_draw:
 -- buffers keep the two source rows in use). Smooth: bilinear in 5-bit steps per colour field,
 -- first along each source row into a line buffer, then between the two lines; SSE2, eight
 -- pixels at a time (the last eight of a row overlap the ones before). The 1555 alpha bit is
--- taken from the nearest pixel. Sharp: the nearest pixel, right to left in each row.
+-- taken from the upper-left sample. Sharp: the nearest pixel, right to left in each row.
 -- UK holds 16-byte aligned constants: +0 words 0x1F, +16 words green mask, +32 red shift,
 -- +48 dwords 16, +64 dwords alpha (1 or 0), +80 words 16, +96 words alpha mask.
 T.upscale = [[
