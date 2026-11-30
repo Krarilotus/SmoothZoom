@@ -17,10 +17,10 @@
 --   * Everything that turns the mouse into a map position gets the mouse divided by the zoom:
 --     the marker pixel that finds the unit or building under the mouse, the tile under the
 --     mouse, the wall cost bubble, the drag-select box and the click box.
---   * The wheel is counted in the game's own wheel handler: Shift + wheel over the map (or the
---     wheel alone, if set) zooms, and the game then gets no wheel, so its "wheel jumps through
---     the keeps" does not fire. Zoom steps run in lua only while the wheel moves, the zoom glides
---     or the Z key was pressed; the rest is assembly (templates.lua).
+--   * Zoom in and zoom out are Custom Hotkeys actions, on the mouse wheel by default. Custom
+--     Hotkeys keeps a handled wheel notch from the game, so its "wheel jumps through the keeps"
+--     does not fire. Zoom steps run in lua only while the wheel moves, the zoom glides or the Z
+--     key was pressed; the rest is assembly (templates.lua).
 --   * Below 100 % the game's own zoomed-out view (the Z key's) is used and magnified to the
 --     wanted size. The Z key still works; it halves or doubles the zoom.
 
@@ -34,19 +34,16 @@ local AOB = {
   -- detour) / push eax / push ecx / mov ecx,viewport / call updateBuildingPreviewPosition
   frame = "83 3D ? ? ? ? 10 C7 05 ? ? ? ? 02 00 00 00 75 06 89 2D ? ? ? ? B9 ? ? ? ? 89 2D ? ? ? ? "
     .. "E8 ? ? ? ? E8 ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? 50 51 B9 ? ? ? ? E8",
-  -- renderMap: the marker pixel under the mouse (surface, camera x + mouse x, camera y + mouse y)
-  hover = "8B 0D ? ? ? ? 8B 93 80 00 00 00 89 4B 74 03 15 ? ? ? ? 8B 8B 84 00 00 00 03 D2 01 53 74 "
-    .. "03 0D ? ? ? ?",
   -- renderMap's tail: the wall cost bubble at the mouse, zoomed in and zoomed out
   walltip = "39 AB 90 00 00 00 75 1E 8B BB 80 00 00 00 03 3D ? ? ? ? 8B B3 84 00 00 00 03 35 ? ? ? ? "
     .. "8B C7 8B CE EB 2A 8B 2D ? ? ? ? 8B B3 84 00 00 00 8B BB 80 00 00 00 8B 15 ? ? ? ?",
   -- updateBuildingPreviewPosition: end of the "mouse over a menu part" loop
   ubpp = "83 C2 10 83 F8 FF 8B CA 75 A9 33 C9 39 0E 0F 85 ? ? ? ? 83 3D",
   setup = "8B 44 24 04 8B 54 24 0C 53 89 81 ? ? ? ? 89 81 ? ? ? ? 8B 44 24 14",
-  scroll = "C7 05 ? ? ? ? 14 00 00 00 89 35 ? ? ? ? A3 ? ? ? ?",
+  -- setupViewport: the scroll speeds and centre tile of its first resolution branch
+  scroll = "C7 05 ? ? ? ? 14 00 00 00 89 35 ? ? ? ? A3 ? ? ? ? 89 91 A4 00 00 00 C7 81 A8 00 00 00 07 00 00 00",
   resetup = "8B 81 B0 00 00 00 8B 51 7C 56 8B B1 AC 00 00 00 57 8D 3C C2",
   mapsize = "B8 90 01 00 00 2B 05 ? ? ? ? 3D 90 01 00 00 75 02 33 C0 53 99 2B C2 55 8B A9 90 00 00 00",
-  wheel = "66 8B 44 24 04 66 89 81 F8 01 00 00 C2 04 00",
   sel1 = "83 EC 3C 53 33 DB 55 89 99 ? ? ? ? A1",
   sel2 = "83 EC 14 A1 ? ? ? ? 8B 15 ? ? ? ? 3B C2 89 4C 24 10",
   sel3 = "A1 ? ? ? ? 8B 15 ? ? ? ? 83 EC 10 3B C2",
@@ -54,16 +51,12 @@ local AOB = {
   text = "8D 71 04 56 8D 78 1C 57 6A 7B 6A 2E B9 ? ? ? ? 89 2D ? ? ? ? E8 ? ? ? ? 55 55 6A 12 55 68 "
     .. "? ? ? ? 55 83 C6 03 56 83 C7 20 57 68 ? ? ? ? B9 ? ? ? ? C7 05 ? ? ? ? 01 00 00 00 E8",
   box = "6A 1A 68 CC 02 00 00 68 D8 0F 00 00 68 CC 02 00 00 55 B9 ? ? ? ? C7 05 ? ? ? ? 01 00 00 00 E8",
-  res = "83 EC 20 A1 ? ? ? ? 8B 15 ? ? ? ? 89 04 24 03 C2 56 8B F1 8B 0D ? ? ? ? 89 44 24 0C A1 ? ? ? ?",
   modal = "8B F1 8B 4E 34 8B 5E 30 03 C9 B8 56 55 55 55 F7 E9 57 8B FA C1 EF 1F 33 ED 03 FA 39 2D ? ? ? ?",
   minimap = "8D 54 24 40 52 8D 44 24 40 89 4C 24 40 89 4C 24 44 50 B9 ? ? ? ? E8",
   momp = "E8 ? ? ? ? B9 ? ? ? ? E8 ? ? ? ? B9 ? ? ? ? E8 ? ? ? ? 53 B9 ? ? ? ? E8 ? ? ? ? B9 ? ? ? ? "
     .. "E8 ? ? ? ? 39 1D",
   ctw = "56 8B 74 24 08 85 F6 75 06 33 C0 5E C2 08 00 8B C6 57 8D 78 01 8A 10 83 C0 01 84 D2 75 F7 "
     .. "2B C7 50 8B 44 24 14 8D 44 C0 12 56 8D 0C 81 E8",
-  time = "51 56 FF 15 ? ? ? ? 8B 35 ? ? ? ? 33 C9 3B F1",
-  -- the game's one GetAsyncKeyState call: push 0x28 / call [import] / test ax, ax
-  async = "6A 28 FF 15 ? ? ? ? 66 85 C0",
   -- renderMap, the first table index: lea edx,[eax+esi-2] / mov ecx,ebx / mov [esp+0x40],edx /
   -- call resetBatchedRender / mov eax,[ebx+edx*4+table]
   rows = "8D 54 30 FE 8B CB 89 54 24 40 E8 ? ? ? ? 8B 84 93 E8 E5 04 00",
@@ -76,7 +69,6 @@ local DEFAULTS = {
   max_zoom = 300,        -- percent
   min_zoom = 50,         -- percent; below 100 the game's zoomed-out view (Z) is used
   whole_map = true,      -- zoom out until the whole map is in view (as far as it is safe)
-  wheel = "shift",       -- "shift": Shift + wheel zooms, "always": the wheel zooms
   zoom_step = 10,        -- percent per wheel notch
   smooth_time = 120,     -- ms, 0 = jump
   anchor = "cursor",     -- "cursor" or "center"
@@ -87,12 +79,12 @@ local DEFAULTS = {
 -- The shared data block (offsets).
 local OFF = {
   RFIX = 0x00, MFIX = 0x04, ACTIVE = 0x08, WHEEL = 0x0C, NEEDSTEP = 0x10, SMX = 0x14, SMY = 0x18,
-  NOW = 0x1C, MAPFRAME = 0x20, LABELON = 0x24, SMOOTH = 0x28, LABELW = 0x2C,
+  NOW = 0x1C, MAPFRAME = 0x20, LABELON = 0x24, LABELW = 0x2C,
   WB = 0x30, HB = 0x40, BASE = 0x50,
-  UW = 0x80, UH = 0x84, UBASE = 0x88, UMASK = 0x8C, UROUND = 0x90, UALPHA = 0x94, UA31 = 0x98,
+  UW = 0x80, UH = 0x84, UBASE = 0x88,
   UCACHED = 0x9C, ULA = 0xA0, ULB = 0xA4, UDY = 0xA8, UWY = 0xAC, UWYC = 0xB0,
   LL = 0xB4, LT = 0xB8, LR = 0xBC, LB = 0xC0,
-  LASTFLAG = 0xC4, WHEELMODE = 0xC8, INMAP = 0xCC,
+  LASTFLAG = 0xC4,
   LABELSTR = 0xD0, CLIPADD = 0xF0, CLEARDW = 0xF4,
 }
 local DATA_SIZE = 0x100
@@ -107,11 +99,11 @@ local VP_MOUSE_IN_MAP, VP_X, VP_Y, VP_ZOOMED_OUT = 0x00, 0x78, 0x7C, 0x90
 ---------------------------------------------------------------------------------------
 
 local function fail(msg)
-  error("smooth-zoom: " .. msg)
+  error(msg, 0)
 end
 
 local function scan(name)
-  local ok, address = pcall(core.scanForAOB, AOB[name])
+  local ok, address = pcall(core.AOBScan, AOB[name])
   if not ok or address == nil or address == 0 then fail("could not find " .. name) end
   return address
 end
@@ -198,19 +190,16 @@ local fracX, fracY = 0.0, 0.0
 local lastNow = nil
 local animating = false
 local hideAt = 0
-local resetup, mapsize, textWidth
+local resetup, mapsize, textWidth, drawMap
+local zoomLive = false         -- the zoom actions act once every patch is in
 
-local function mapArea()
-  local w = s32(A.resx)
-  local h = s32(A.resy)
-  if s32(A.hudflag) ~= 2 then h = h - 128 end
-  return w, h
-end
+local function mapArea() return A.view.mapArea() end
 
 local function zoomedOut() return u32(A.vp + VP_ZOOMED_OUT) ~= 0 end
 
 -- m > 1 enlarges a smaller picture, m < 1 (only in the zoomed-out view) shrinks a bigger one.
-local function setFactor(m)
+-- zoom is the scale on the screen (the game's zoom level times m).
+local function setFactor(m, zoom)
   local r, mf = 0x10000, 0x10000
   if m > 1 then
     r = math.floor(65536 / m)
@@ -225,13 +214,15 @@ local function setFactor(m)
   end
   w32(D + OFF.RFIX, r)
   w32(D + OFF.MFIX, mf)
+  w32(A.view.scale, r)
+  w32(A.view.zoom, math.floor(zoom * 65536 + 0.5))
   -- a bigger picture is drawn on a cleared surface (rows the game leaves out stay black)
   local clear = 0
   if m < 1 then
     local _, h = mapArea()
     local rows = math.floor(h / m) + 2 + 96
     if rows > 2076 then rows = 2076 end
-    clear = math.floor(rows * 0x1FB0 / 4)
+    clear = math.floor(rows * A.view.pitch / 4)
   end
   w32(D + OFF.CLEARDW, clear)
 end
@@ -301,7 +292,7 @@ local function apply(s)
   if m < 1 and flag == 0 then m = 1 end
   local vx, vy = s32(A.vp + VP_X), s32(A.vp + VP_Y)
   local old = curS
-  setFactor(m)
+  setFactor(m, base * m)
   resetup(A.vp, flag)
   -- The map point at the top-left of the screen is the camera + 150 / + 16 in the normal view
   -- and the camera + 300 / + 32 in the zoomed-out view (its picture is drawn at half size from
@@ -361,13 +352,18 @@ local function step()
     if curS == 1 then hideAt = now + 1500 end
   end
   curS = base * mag
+  -- a new view with the same magnification changes the world zoom Map Render publishes
+  if flag ~= lastFlag then setFactor(mag, curS) end
 
   zoomingOut = lowest() < 1
   if acc ~= 0 and canZoom() then
     local lo, hi = range()
-    local t = target * (settings.stepFactor ^ (acc / 120))
+    -- One step per frame: a mouse that reports several notches per click zooms one step.
+    local t = target * (acc > 0 and settings.stepFactor or 1 / settings.stepFactor)
     local home = zoomingOut and 1 or base
     if math.abs(t - home) < 0.004 * home then t = home end
+    -- A step that crosses 100 % stops there.
+    if (target - 1) * (t - 1) < 0 then t = 1 end
     if t < lo then t = lo end
     if t > hi then t = hi end
     if t ~= target then
@@ -414,7 +410,7 @@ local function safeStep()
     w32(D + OFF.NEEDSTEP, 0)
     w32(D + OFF.WHEEL, 0)
     mag, animating = 1.0, false
-    setFactor(1)
+    setFactor(1, zoomedOut() and 0.5 or 1)
     pcall(resetup, A.vp, u32(A.vp + VP_ZOOMED_OUT))
     local flag = u32(A.vp + VP_ZOOMED_OUT)
     curS = (flag ~= 0) and 0.5 or 1
@@ -459,9 +455,6 @@ local function readSettings(config)
   local whole = config.whole_map
   if whole == nil then whole = DEFAULTS.whole_map end
   settings.wholeMap = (whole == true or whole == "true")
-  local wheel = config.wheel
-  if wheel ~= "shift" and wheel ~= "always" then wheel = DEFAULTS.wheel end
-  settings.wheel = wheel
 end
 
 local function findBoxReads(fn, box, what)
@@ -479,35 +472,68 @@ local function findBoxReads(fn, box, what)
   return found
 end
 
-function M:enable(config)
+-- Zoom in and out as Custom Hotkeys actions, on the map and in the map editor. One wheel notch
+-- adds +-120 to the wheel count the next frame steps.
+local ZOOM_ACTIONS = {
+  { id = "in", kind = "world", wheel = "up", delta = 120 },
+  { id = "out", kind = "world", wheel = "down", delta = -120 },
+  { id = "editor-in", kind = "editor", wheel = "up", delta = 120 },
+  { id = "editor-out", kind = "editor", wheel = "down", delta = -120 },
+}
+
+local function registerZoom()
+  local hotkeys = modules["custom-hotkeys"]
+  if not hotkeys or type(hotkeys.registerAction) ~= "function" then fail("Custom Hotkeys is not active") end
+  local labels = require("action_labels")
+  for _, action in ipairs(ZOOM_ACTIONS) do
+    local delta = action.delta
+    local spec = {
+      id = "ext.smooth-zoom." .. action.id, label = labels[action.id], category = labels.category,
+      context = { kind = action.kind, view = action.kind == "world" or nil },
+      default = { wheel = action.wheel, mods = 0 },
+      callback = function()
+        -- "pass" leaves a notch outside the map to the game.
+        if not zoomLive or not canZoom() then return "pass" end
+        w32(D + OFF.WHEEL, s32(D + OFF.WHEEL) + delta)
+        return true
+      end,
+    }
+    local ok, result = pcall(hotkeys.registerAction, hotkeys, spec)
+    if not ok or result ~= true then
+      fail("Custom Hotkeys declined the zoom actions: " .. tostring(result))
+    end
+  end
+end
+
+local function install(config)
   readSettings(config)
 
   -- find everything first; nothing is patched before all of it was found
+  -- hover is renderMap's marker pixel code (Map Render)
   local frame = scan("frame")
-  local hover = scan("hover")
+  local hover = A.view.marker
   local walltip = scan("walltip")
   local ubpp = scan("ubpp")
   local setup = scan("setup")
   local scroll = scan("scroll")
   local resetupFn = scan("resetup")
   local mapsizeFn = scan("mapsize")
-  local wheel = scan("wheel")
   local sel1, sel2, sel3, hit = scan("sel1"), scan("sel2"), scan("sel3"), scan("hit")
-  local text, box, res = scan("text"), scan("box"), scan("res")
+  local text, box = scan("text"), scan("box")
   local modal, minimap, momp = scan("modal"), scan("minimap"), scan("momp")
-  local ctw, time, async = scan("ctw"), scan("time"), scan("async")
+  local ctw = scan("ctw")
   local rows, orient = scan("rows"), scan("orient")
 
   A.vp = u32(frame + 26)
   A.hudflag = u32(frame + 9)
   A.mousex = u32(hover + 17)
   A.mousey = u32(hover + 34)
-  A.surfptr = u32(hover + 2)
-  A.camx = u32(res + 4)
-  A.resx = u32(res + 10)
-  A.camy = u32(res + 24)
-  A.resy = u32(res + 33)
-  A.colormode = A.resx + 0x1C          -- window struct +0x54 (0x565 or 0x555), resX is +0x38
+  A.surfptr = A.view.surface
+  A.camx = A.view.camX
+  A.resx = A.view.resX
+  A.camy = A.view.camY
+  A.resy = A.view.resY
+  A.colormode = A.view.colorMode
   A.rectl = u32(setup + 11)
   A.rectt = u32(setup + 17)
   A.sc30, A.sc34, A.sc2c = u32(scroll + 2), u32(scroll + 12), u32(scroll + 17)
@@ -519,23 +545,19 @@ function M:enable(config)
   A.pencil = u32(box + 19)
   A.pentarget = u32(box + 25)
   A.boxfn = callTarget(box + 33)
-  A.timeget = u32(time + 4)
-  A.getasync = u32(async + 4)
+  A.timeget = A.view.timeGetTime
   A.orient = u32(orient + 1)
   A.mapsize = u32(mapsizeFn + 7)
-  A.wheeloff = u32(wheel + 8)
 
   -- the pieces have to agree with each other
   if u32(frame + 60) ~= A.vp then fail("two different views in the frame code") end
   if A.camx ~= A.vp + 0x80 or A.camy ~= A.vp + 0x84 then fail("the camera is not where the view is") end
-  if A.surfptr ~= A.resx + 0xA0 or A.hudflag ~= A.resx + 0x98 then fail("the window struct does not line up") end
+  if A.hudflag ~= A.view.menuBar then fail("the window struct does not line up") end
   if u32(walltip + 16) ~= A.mousex or u32(walltip + 58) ~= A.mousex
     or u32(walltip + 28) ~= A.mousey or u32(walltip + 40) ~= A.mousey then
     fail("the wall cost bubble does not read the mouse")
   end
   if A.sc2c + 4 ~= A.sc30 or A.sc30 + 4 ~= A.sc34 then fail("the scroll speeds are not where expected") end
-  if scroll < setup or scroll > setup + 0x1200 then fail("the scroll speeds are not in setupViewport") end
-  if A.wheeloff ~= 0x1F8 then fail("the wheel field moved") end
   -- updateBuildingPreviewPosition starts 0xE7 before the hook with the stack this hook expects
   expect(ubpp + 10 - 0xE7, { 0x83, 0xEC, 0x28, 0x53, 0x55, 0x8B, 0x6C, 0x24, 0x38, 0x56, 0x8B, 0xF1 },
     "updateBuildingPreviewPosition")
@@ -565,11 +587,12 @@ function M:enable(config)
   -- memory
   D = core.allocate(DATA_SIZE, true)
   for o = 0, DATA_SIZE - 4, 4 do w32(D + o, 0) end
-  local buf = core.allocate(LINE * 4 * 4, true)
+  -- SSE2 memory operands need 16-byte alignment
+  local buf = (core.allocate(LINE * 4 * 4 + 7 * 16 + 15, true) + 15) & ~15
   local COLOFF, COLW, LINE0, LINE1 = buf, buf + LINE * 4, buf + LINE * 8, buf + LINE * 12
-  w32(D + OFF.SMOOTH, settings.smooth and 1 or 0)
-  w32(D + OFF.WHEELMODE, settings.wheel == "always" and 1 or 0)
-  setFactor(1)
+  local UK = buf + LINE * 16
+  w32(A.view.smooth, settings.smooth and 1 or 0)
+  setFactor(1, zoomedOut() and 0.5 or 1)
   -- the game's values until the first setupViewport call
   local vpVals = { 0x88, 0x8C, 0xAC, 0xB0, 0xA4, 0xA8 }
   for i, o in ipairs(vpVals) do w32(D + OFF.BASE + 4 * (i - 1), s32(A.vp + o)) end
@@ -580,23 +603,22 @@ function M:enable(config)
   local values = {
     D_RFIX = D + OFF.RFIX, D_MFIX = D + OFF.MFIX, D_ACTIVE = D + OFF.ACTIVE, D_WHEEL = D + OFF.WHEEL,
     D_NEEDSTEP = D + OFF.NEEDSTEP, D_SMX = D + OFF.SMX, D_SMY = D + OFF.SMY, D_NOW = D + OFF.NOW,
-    D_MAPFRAME = D + OFF.MAPFRAME, D_LABELON = D + OFF.LABELON, D_SMOOTH = D + OFF.SMOOTH,
+    D_MAPFRAME = D + OFF.MAPFRAME, D_LABELON = D + OFF.LABELON, D_SMOOTH = A.view.smooth,
     D_LABELW = D + OFF.LABELW, D_BASE = D + OFF.BASE,
-    D_UW = D + OFF.UW, D_UH = D + OFF.UH, D_UBASE = D + OFF.UBASE, D_UMASK = D + OFF.UMASK,
-    D_UROUND = D + OFF.UROUND, D_UALPHA = D + OFF.UALPHA, D_UA31 = D + OFF.UA31,
+    D_UW = D + OFF.UW, D_UH = D + OFF.UH, D_UBASE = D + OFF.UBASE,
     D_UCACHED = D + OFF.UCACHED, D_ULA = D + OFF.ULA, D_ULB = D + OFF.ULB, D_UDY = D + OFF.UDY,
     D_UWY = D + OFF.UWY, D_UWYC = D + OFF.UWYC,
     D_LL = D + OFF.LL, D_LT = D + OFF.LT, D_LR = D + OFF.LR, D_LB = D + OFF.LB,
-    D_LABELSTR = D + OFF.LABELSTR, D_LASTFLAG = D + OFF.LASTFLAG, D_WHEELMODE = D + OFF.WHEELMODE,
-    D_INMAP = D + OFF.INMAP, GETASYNC = A.getasync, VPMOUSE = A.vp + VP_MOUSE_IN_MAP,
+    D_LABELSTR = D + OFF.LABELSTR, D_LASTFLAG = D + OFF.LASTFLAG,
     D_CLIPADD = D + OFF.CLIPADD, D_CLEARDW = D + OFF.CLEARDW, ORIENT = A.orient,
     CLIPFN = clipFn, ROWSBACK = rows + 10,
-    COLOFF = COLOFF, COLW = COLW, LINE0 = LINE0, LINE1 = LINE1,
+    COLOFF = COLOFF, COLW = COLW, LINE0 = LINE0, LINE1 = LINE1, UK = UK,
     TIMEGET = A.timeget, MOUSEX = A.mousex, MOUSEY = A.mousey,
     RESX = A.resx, RESY = A.resy, HUDFLAG = A.hudflag, SURFPTR = A.surfptr,
     CAMX = A.camx, CAMY = A.camy, COLORMODE = A.colormode, VPZOOM = A.vp + VP_ZOOMED_OUT,
+    PITCH = A.view.pitch,
     SC2C = A.sc2c, SC30 = A.sc30, SC34 = A.sc34,
-    RECTL = A.rectl, RECTT = A.rectt, WHEELOFF = A.wheeloff,
+    RECTL = A.rectl, RECTT = A.rectt,
     MODAL = A.modal, MMSTATE = A.mmstate,
     PENTARGET = A.pentarget, PENCIL = A.pencil, BOXFN = A.boxfn,
     TEXTTARGET = A.texttarget, TEXTMGR = A.textmgr, TEXTFN = A.textfn,
@@ -608,6 +630,7 @@ function M:enable(config)
   -- lua runs only while the wheel moves or the zoom glides
   local pad = core.allocateCode({ 0x90, 0x90, 0x90, 0x90, 0x90, 0xC3 })
   values.PAD = pad
+  values.LAYERS = modules["map-render"]:layerPhase()
 
   values.UPSCALE = assemble(templates.upscale, values, "upscale")
   local preStub = assemble(templates.pre, values, "pre")
@@ -615,7 +638,6 @@ function M:enable(config)
   local ucallStub = assemble(templates.ucall, values, "ucall")
   local setupStub = assemble(templates.setup, values, "setup")
   local ubppStub = assemble(templates.ubpp, values, "ubpp")
-  local wheelStub = assemble(templates.wheel, values, "wheel")
   local labelStub = assemble(templates.label, values, "label")
   local clipStub = assemble(templates.clip, values, "clip")
   local rowsStub = assemble(templates.rows, values, "rows")
@@ -637,11 +659,14 @@ function M:enable(config)
   resetup = core.exposeCode(resetupFn, 2, 1)
   mapsize = core.exposeCode(mapsizeFn, 1, 1)
   textWidth = core.exposeCode(ctw, 3, 1)
+  drawMap = core.exposeCode(renderMap, 1, 1)
 
   core.detourCode(function(registers)
     safeStep()
     return registers
   end, pad, 5)
+
+  registerZoom()
 
   -- patch
   writeCall(frame + 36, preStub)
@@ -655,7 +680,6 @@ function M:enable(config)
   writeOperand(walltip + 40, D + OFF.SMY)
   writeJump(ubpp + 10, ubppStub, 10)
   writeJump(setup, setupStub, 8)
-  writeJump(wheel, wheelStub, 5)
   local function redirect(reads, fn, size, dst)
     for _, r in ipairs(reads) do
       if r.at >= fn + size then writeOperand(r.at, dst + r.k) end
@@ -677,12 +701,59 @@ function M:enable(config)
   updateLabel(false)
   w32(D + OFF.LABELON, settings.label == "always" and 1 or 0)
   w32(D + OFF.NEEDSTEP, 0)
-  log(INFO, string.format("smooth-zoom: on, %d to %d percent, %d percent per notch, %s",
+  zoomLive = true
+  log(INFO, string.format("smooth-zoom: on, %d to %d percent, %d percent per notch",
     math.floor(settings.minZoom * 100 + 0.5), math.floor(settings.maxZoom * 100 + 0.5),
-    math.floor((settings.stepFactor - 1) * 100 + 0.5), settings.wheel == "always" and "wheel" or "Shift + wheel"))
+    math.floor((settings.stepFactor - 1) * 100 + 0.5)))
+end
+
+function M:enable(config)
+  -- the map picture's binding; Map Render reports why it is missing
+  local bound, view = pcall(function() return modules["map-render"]:binding() end)
+  if not bound then
+    log(ERROR, "Smooth Zoom is off: Map Render's map picture binding is unavailable")
+    return
+  end
+  A.view = view
+  local ok, err = pcall(install, config)
+  if not ok then log(ERROR, "Smooth Zoom is off: " .. tostring(err)) end
 end
 
 function M:disable(config)
+end
+
+---------------------------------------------------------------------------------------
+-- for other modules
+---------------------------------------------------------------------------------------
+
+-- The game's view and map drawing: `vp` (ViewportRenderState), `surface` (address of the map
+-- surface pointer), `colormode` (address of 0x565 or 0x555), `renderMap(vp)` (the game's own,
+-- without this module's frame hooks), `mapsize(vp)` (setViewportBasedOnMapSize: clamps the
+-- camera and sets the surface offset +0x80/+0x84) and `mapArea()` (width, height). nil while
+-- Smooth Zoom is off.
+function M:gameView()
+  if not zoomLive then return nil end
+  return { vp = A.vp, surface = A.surfptr, colormode = A.colormode,
+    renderMap = drawMap, mapsize = mapsize, mapArea = mapArea }
+end
+
+-- Runs fn() in the game's own view without magnification, zoomed out (the Z key's view) or
+-- not, then puts back the zoom, the view and the camera. Returns fn's result; an error in fn
+-- is raised again after that.
+function M:withGameView(zoomed, fn)
+  if not zoomLive then error("Smooth Zoom is off", 0) end
+  local flag = u32(A.vp + VP_ZOOMED_OUT)
+  local x, y = s32(A.vp + VP_X), s32(A.vp + VP_Y)
+  setFactor(1, zoomed and 0.5 or 1)
+  resetup(A.vp, zoomed and 1 or 0)
+  local ok, result = pcall(fn)
+  setFactor(mag, curS)
+  resetup(A.vp, flag)
+  w32(A.vp + VP_X, x)
+  w32(A.vp + VP_Y, y)
+  mapsize(A.vp)
+  if not ok then error(result, 0) end
+  return result
 end
 
 return M

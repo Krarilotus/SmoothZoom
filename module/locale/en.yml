@@ -1,15 +1,11 @@
 zoom_group: "Smooth zoom"
-zoom_group_descr: "Hold Shift and scroll the mouse wheel over the map to zoom in and out smoothly. Shift + wheel never jumps to the keeps. The Z key still switches the game's own zoom."
+zoom_group_descr: "Scroll the mouse wheel over the map to zoom in and out smoothly. Needs Custom Hotkeys, where you can change the keys. The Z key still switches the game's own zoom."
 max_zoom: "Largest zoom (%)"
 max_zoom_tooltip: "How far you can zoom in. 200 shows everything twice as big."
 min_zoom: "Smallest zoom (%)"
 min_zoom_tooltip: "How far you can zoom out when 'Zoom out to the whole map' is off. 100 = no zooming out. 50 is as far out as the Z key goes."
 whole_map: "Zoom out to the whole map"
 whole_map_tooltip: "On: you can zoom out until the whole map is in view (on the biggest 400 x 400 maps nearly all of it; how far depends on the screen size). Off: 'Smallest zoom' is the limit."
-wheel: "Zoom with"
-wheel_tooltip: "Shift + wheel: the wheel alone still jumps through the keeps like in the normal game. Wheel: the wheel always zooms over the map and no longer jumps to the keeps."
-wheel_shift: "Shift + mouse wheel"
-wheel_always: "Mouse wheel"
 zoom_step: "Zoom per wheel notch (%)"
 zoom_step_tooltip: "How much one notch of the mouse wheel zooms in or out."
 smooth_time: "Glide time (ms)"
@@ -25,3 +21,5 @@ label_tooltip: "A small label with the zoom level (like 150%), right above the m
 label_while_zoomed: "While zoomed"
 label_always: "Always"
 label_never: "Never"
+cat_display_camera: Display and camera
+qol: Quality of Life

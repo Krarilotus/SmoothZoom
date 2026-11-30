@@ -2,7 +2,7 @@ meta:
   version: 1.0.0
 options:
 - display: GroupBox
-  category: [Smooth Zoom]
+  category: ['{{qol}}', '{{cat_display_camera}}']
   header: '{{zoom_group}}'
   text: '{{zoom_group_descr}}'
   hasHeader: true
@@ -11,7 +11,7 @@ options:
     name: smooth-zoom-max-zoom
     text: '{{max_zoom}}'
     tooltip: '{{max_zoom_tooltip}}'
-    display: Number
+    display: Slider
     contents:
       type: integer
       value: 300
@@ -22,7 +22,7 @@ options:
     name: smooth-zoom-min-zoom
     text: '{{min_zoom}}'
     tooltip: '{{min_zoom_tooltip}}'
-    display: Number
+    display: Slider
     contents:
       type: integer
       value: 50
@@ -36,21 +36,11 @@ options:
     display: Switch
     contents:
       value: true
-  - url: smooth-zoom.wheel
-    name: smooth-zoom-wheel
-    text: '{{wheel}}'
-    tooltip: '{{wheel_tooltip}}'
-    display: Choice
-    contents:
-      value: shift
-      choices:
-      - { name: shift, text: '{{wheel_shift}}' }
-      - { name: always, text: '{{wheel_always}}' }
   - url: smooth-zoom.zoom_step
     name: smooth-zoom-zoom-step
     text: '{{zoom_step}}'
     tooltip: '{{zoom_step_tooltip}}'
-    display: Number
+    display: Slider
     contents:
       type: integer
       value: 10
@@ -61,7 +51,7 @@ options:
     name: smooth-zoom-smooth-time
     text: '{{smooth_time}}'
     tooltip: '{{smooth_time_tooltip}}'
-    display: Number
+    display: Slider
     contents:
       type: integer
       value: 120
